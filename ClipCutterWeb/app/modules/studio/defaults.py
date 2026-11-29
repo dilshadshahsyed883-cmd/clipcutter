@@ -42,7 +42,7 @@ def fixed_request(req:JobRequest):
     if not isinstance(req.settings,Extractor):
         return req
     data=req.model_dump()
-    data["settings"].update(gpu_clip_extraction=False,cut_mode="accurate",stitched=False,
-        include_audio=req.input.source_kind!="youtube",quality=100,max_short_side=0,
+    data["settings"].update(gpu_clip_extraction=False,stitched=False,
+        include_audio=req.settings.include_audio and req.input.source_kind!="youtube",quality=100,max_short_side=0,
         framing="whole",minimum_ms=None,maximum_ms=None)
     return JobRequest.model_validate(data)
