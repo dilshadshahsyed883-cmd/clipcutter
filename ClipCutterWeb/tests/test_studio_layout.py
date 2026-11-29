@@ -33,6 +33,19 @@ class StudioLayoutTests(unittest.TestCase):
     def test_gpu_template_compact(self):
         html=(ROOT/"app/templates/gpu.html").read_text()
         self.assertEqual(html.count("/api/v1/studio/performance-report"),1)
+        for name in ("gpu-connection","gpu-automation","gpu-defaults","gpu-proxy"):
+            self.assertIn('data-open-dialog="'+name+'"',html)
+            self.assertIn('<dialog id="'+name+'"',html)
+            self.assertLess(html.index('data-open-dialog="'+name+'"'),html.index("Worker status"))
+        self.assertEqual(html.count("data-close-dialog"),4)
+        self.assertIn("Save Connection Settings",html)
+        self.assertIn("Save Automation Settings",html)
+        css=(ROOT/"app/static/studio.css").read_text()
+        self.assertIn(".gpu-settings-bar{display:grid;grid-template-columns:repeat(4",css)
+        js=(ROOT/"app/static/gpu.js").read_text()
+        self.assertIn("dialog.showModal()",js)
+        self.assertIn("connection?f[k].value.trim():savedConfig[k]",js)
+        self.assertIn("automation?Number(f[k].value):savedConfig[k]",js)
         self.assertIn('name="hours"',html)
         self.assertIn('value="24" selected',html)
         self.assertNotIn("Use a separate dedicated ClipCutter group",html)
@@ -70,8 +83,12 @@ class StudioLayoutTests(unittest.TestCase):
     def test_identity_library_controls(self):
         env=Environment(loader=FileSystemLoader(ROOT/"app/templates"))
         html=env.get_template("studio.html").render(page={"key":"extractor","title":"Clip Extractor"})
-        for id in ("identity-dialog","identity-add","identity-rename","identity-delete-selected","identity-files","identity-import","output-zip","output-identity-filter"):
+        for id in ("identity-dialog","identity-add","identity-rename","identity-delete-selected","identity-files","output-zip","output-identity-filter"):
             self.assertIn('id="'+id+'"',html)
+        self.assertNotIn('id="identity-import"',html)
+        self.assertNotIn('id="identity-drive-link"',html)
+        self.assertIn("Upload Images from PC",html)
+        self.assertNotIn('library_action:"import"',(ROOT/"app/static/studio.js").read_text())
         self.assertNotIn('id="identity-dialog"',env.get_template("studio.html").render(page={"key":"analyzer","title":"Person Analyzer"}))
 
     def test_review_preview_and_output_view(self):
