@@ -195,7 +195,11 @@ class Dispatcher:
             except DeliveryError as exc:raise DispatchError(str(exc)) from None
         settings=request["settings"]
         # Execution location is Web-only metadata; keep existing GPU wire contract compatible.
-        local_export=settings.pop("gpu_clip_extraction",True) is False and settings.get("mode")=="manual"
+        vps_requested=settings.pop("gpu_clip_extraction",True) is False
+        local_export=vps_requested and settings.get("mode")=="manual"
+        # Smart is a VPS-only execution option; the scan worker needs no new wire value.
+        if vps_requested and settings.get("mode")=="reference" and settings.get("cut_mode")=="smart":
+            settings["cut_mode"]="accurate"
         if settings["kind"]=="analyzer" and (settings.get("reference_link") or settings.get("reference_uploads")):raise DispatchError("Analyzer profile reference input is not implemented")
         root=safe_dir(self.store.root/"inputs"/jid)
         data=json.loads((root/"manifest.json").read_text())
