@@ -123,7 +123,7 @@
  }
  function outputSelection(){return [...$("output-list").querySelectorAll("input[data-output]:checked")].map(x=>x.value);}
  async function manageOutput(job,data){
-   const note=$("output-status");try{await api("/requests/"+job+"/outputs/manage","POST",data);await showOutputs(job);}catch(e){note.textContent=e.message;}
+   const note=$("output-status");try{await api("/requests/"+job+"/outputs/manage","POST",data);if(selected===job)await showOutputs(job);await refresh();}catch(e){note.textContent=e.message;}
  }
  async function downloadZip(job,all=false,trigger=$("output-zip")){
    const note=all?$("output-job-status"):$("output-status");
@@ -196,8 +196,9 @@
  }
  async function showOutputs(job){
    resetReviewPreview();thumbsObserver?.disconnect();thumbsObserver=null;
+   if(kind==="extractor"&&!mountOutputJob(job)){setView("results");return;}
    selected=job;const stamp=++seq;extras.delete("review-panel");setView("results");
-   if(kind==="extractor"){if(!mountOutputJob(job))return;}else $("result-request").value=job;$("person-results").replaceChildren();
+   if(kind!=="extractor")$("result-request").value=job;$("person-results").replaceChildren();
    const list=$("output-list"), video=$("output-preview");if(kind==="extractor")$("output-controls").hidden=true;
    video.pause();video.removeAttribute("src");video.load();video.hidden=true;list.replaceChildren();$("output-status").textContent="Loading…";
    try{const data=await api("/requests/"+job+"/outputs");if(stamp!==seq)return;
@@ -335,7 +336,7 @@
    const empty=$("output-jobs-empty");
    if(!jobs.length){if(!empty){const p=put("p","No completed jobs yet.");p.id="output-jobs-empty";p.className="studio-note";root.append(p);}return;}
    empty?.remove();
-   for(const job of jobs){
+   for(const [index,job] of jobs.entries()){
      let row=outputJobRows.get(job.id);
      if(!row){
        const card=put("div",""),header=put("div",""),body=put("div",""),actions=put("div","");
@@ -352,7 +353,7 @@
      if(row.toggle.textContent!==label)row.toggle.textContent=label;
      row.remove.disabled=deleting.has(job.id)||Boolean(job.gpu_command)||Boolean(job.gpu_phase&&!["acknowledged","failed_clean","cancelled_clean","vps_failed","vps_cancelled"].includes(job.gpu_phase));
      // Append only when order changes; never detach an expanded playing video during polling.
-     const at=root.children[jobs.indexOf(job)];
+     const at=root.children[index];
      if(at!==row.card)root.insertBefore(row.card,at||null);
    }
  }
