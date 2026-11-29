@@ -87,8 +87,22 @@ class YoutubeTests(unittest.TestCase):
             self.assertIn("bv[height<=1080][ext=mp4]",args)
             proxy.save(Profile.model_validate({**profile,"id":primary,"password":""}))
             self.assertIn("p%40ss",youtube.download_routes(store)[0])
-            proxy.delete(primary)
-            self.assertEqual(youtube.download_routes(store),[""])
+            self.assertEqual(proxy.delete(primary)["active_id"],fallback)
+            proxy.delete(fallback)
+            with self.assertRaisesRegex(RuntimeError,"No active YouTube proxy"):
+                youtube.download_routes(store)
+
+    def test_proxy_exit_ip(self):
+        import httpx
+        with tempfile.TemporaryDirectory() as td:
+            proxy=ProxyStore(Store("owner",Path(td)))
+            state=proxy.save(Profile(name="Test",host="proxy.example",port=8080,username="user",password="secret"))
+            pid=state["active_id"]
+            client=httpx.Client(transport=httpx.MockTransport(lambda req:httpx.Response(200,text="8.8.8.8")))
+            with patch("app.modules.studio.proxy.httpx.Client",return_value=client) as factory:
+                self.assertEqual(proxy.test(pid),{"ok":True,"exit_ip":"8.8.8.8"})
+                self.assertEqual(factory.call_args.kwargs["proxy"],"http://user:secret@proxy.example:8080")
+                self.assertFalse(factory.call_args.kwargs["trust_env"])
 
     def test_bounded_fallback_and_fatal_errors(self):
         self.assertEqual(list(youtube.playback_attempts(["a","b"])),[
@@ -111,6 +125,8 @@ class YoutubeTests(unittest.TestCase):
                 root=Path(td)
                 store=Store("owner",root)
                 target=root/"source.mp4"
+                proxy=ProxyStore(store)
+                proxy.save(Profile(name="Test",host="proxy.example",port=8080,username="user",password="secret"))
                 calls=[]
                 def spawn(args,**kwargs):
                     client=args[args.index("--extractor-args")+1].split("=")[1] if "--extractor-args" in args else "default"
@@ -131,7 +147,6 @@ class YoutubeTests(unittest.TestCase):
                         Path(args[args.index("-o")+1].replace("%(ext)s","mp4")).write_bytes(b"video")
                     return proc
                 with patch.object(youtube,"available",return_value=True), \
-                     patch.object(youtube,"download_routes",return_value=["http://user:secret@proxy.example:8080"]), \
                      patch.object(youtube,"safe_dir",return_value=root), \
                      patch.object(youtube.shutil,"disk_usage",return_value=MagicMock(free=20_000_000_000)), \
                      patch.object(youtube.subprocess,"Popen",side_effect=spawn), \
