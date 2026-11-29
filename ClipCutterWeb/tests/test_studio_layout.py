@@ -45,6 +45,15 @@ class StudioLayoutTests(unittest.TestCase):
         self.assertIn('api(live?"/status":"/status/cached")',js)
         self.assertNotIn('if(!$("gpu-instances").children.length)',js)
 
+    def test_start_worker_requires_stopped_group(self):
+        js=(ROOT/"app/static/gpu.js").read_text()
+        self.assertIn('workerGroupStatus!=="stopped"',js)
+        self.assertIn('startConfigDisabled=disabled||s.action==="start";updateStart();',js)
+        self.assertIn('workerGroupStatus=result.status;updateStart();',js)
+        self.assertIn('workerGroupStatus=null;updateStart();',js)
+        self.assertIn('workerGroupStatus=null;apply(cfg);',js)
+        self.assertIn('else setDisabled("gpu-"+action,disabled);',js)
+
     def test_delete_without_browser_popup(self):
         js=(ROOT/"app/static/studio.js").read_text()
         self.assertNotIn("confirm(",js)
