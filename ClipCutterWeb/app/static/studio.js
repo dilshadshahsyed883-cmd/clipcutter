@@ -358,10 +358,10 @@
  $("queue-pause").onclick=()=>queueCommand("pause");$("queue-resume").onclick=()=>queueCommand("resume");
  if(kind==="extractor")$("output-identity-filter").onchange=()=>{selected=null;++seq;$("output-list").replaceChildren();$("output-controls").hidden=true;$("output-preview").pause();$("output-preview").hidden=true;$("result-request").value="";refresh();};
  setView("new");
- if(kind==="extractor")api("/extractor-defaults").then(cfg=>{
+ if(kind==="extractor"){referenceBusy(true);api("/extractor-defaults").then(cfg=>{
    for(const k of ["output_folder","mode","threshold","scan_quality"])form.elements[k].value=cfg[k]??"";
    form.elements.mode.onchange();return loadLibrary();
- }).then(()=>{defaultsReady=true;$("save-request").disabled=libraryBusy;
- }).catch(err=>{status.textContent="Cannot load extractor defaults: "+err.message+". Reload to retry.";});
+ }).then(()=>{defaultsReady=true;referenceBusy(false);
+ }).catch(err=>{status.textContent="Cannot load extractor settings or saved references: "+err.message+". Reload to retry.";});}
  refresh();const timer=setInterval(refresh,10000);window.addEventListener("pagehide",()=>clearInterval(timer),{once:true});
 })();
