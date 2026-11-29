@@ -172,7 +172,6 @@
    $("identity-delete").onclick=()=>act(async()=>{await api("/identities/"+editingIdentity,"DELETE");editingIdentity=null;});
    $("identity-files").onchange=()=>uploadFiles([...$("identity-files").files]);
    $("identity-cancel-upload").onclick=()=>{cancelUpload=true;activeUpload?.abort();};
-   $("identity-import").onclick=()=>act(async()=>{setNote("Importing and verifying Drive images…");await multipart({library_action:"import",identity_id:editingIdentity,link:value("identity-drive-link")},[],()=>{});$("identity-drive-link").value="";});
    $("identity-select-all").onclick=()=>images.querySelectorAll("input[data-image]").forEach(x=>x.checked=true);
    $("identity-deselect-all").onclick=()=>images.querySelectorAll("input[data-image]").forEach(x=>x.checked=false);
    $("identity-delete-selected").onclick=()=>act(async()=>{const ids=selection();if(!ids.length)throw Error("Select images first");await api("/identities/"+editingIdentity+"/images/delete","POST",{ids});});
