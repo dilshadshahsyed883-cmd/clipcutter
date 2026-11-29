@@ -143,7 +143,51 @@ def add_files(s,i,images,replace_id=None):
             raise
     return {"saved":len(images)}
 
+def save_reference(s,images):
+    """Atomically persist a single PC image under an automatically named identity."""
+    if len(images)!=1:raise HTTPException(422,"Choose one reference image")
+    im=images[0];name=label(im.filename or "");suffix=Path(name).suffix.lower()
+    if suffix not in TYPES["image"]:raise HTTPException(422,"Unsupported image format")
+    im.file.seek(0);size,digest=transfer(im.file,MAX_IMAGE_BYTES);im.file.seek(0)
+    with locked(s) as root,s.connect() as c:
+        existing=c.execute("""SELECT i.id,i.name,i.slug,m.id AS image_id,m.suffix,m.size,m.sha256
+            FROM identities i JOIN identity_images m ON i.id=m.identity_id
+            WHERE i.deleted=0 AND m.deleted=0 AND m.name=? COLLATE NOCASE AND m.sha256=?
+            AND (SELECT count(*) FROM identity_images x WHERE x.identity_id=i.id AND x.deleted=0)=1
+            ORDER BY i.rowid LIMIT 1""",(name,digest)).fetchone()
+        if existing:
+            p=checked(root,{"id":existing["image_id"],"suffix":existing["suffix"],"size":existing["size"]})
+            with p.open("rb") as f:
+                if transfer(f,size)==(size,digest):return {"id":existing["id"],"name":existing["name"],"slug":existing["slug"],"filename":name,"reused":True}
+            raise HTTPException(409,"Saved reference digest changed")
+        if c.execute("SELECT count(*) FROM identities WHERE deleted=0").fetchone()[0]>=500:raise HTTPException(409,"Reference limit reached")
+        if shutil.disk_usage(root).free-RESERVE<size:raise HTTPException(507,"Insufficient storage")
+        i=uuid4().hex;img=uuid4().hex
+        # Keep exact uploaded filename on the image, use a unique identity label and output prefix.
+        base=re.sub(r"[^A-Za-z0-9]+","_",Path(name).stem).strip("_")[:48] or "reference"
+        display=name;prefix=base
+        n=1
+        while c.execute("SELECT 1 FROM identities WHERE name=? OR slug=?",(display,prefix)).fetchone():
+            n+=1;tag=" ("+str(n)+")";display=name[:100-len(tag)]+tag;prefix=base+"_"+str(n)
+        p=root/(img+suffix)
+        try:
+            with p.open("xb") as f:
+                if transfer(im.file,size,f)!=(size,digest):raise HTTPException(409,"Image changed")
+                f.flush();os.fsync(f.fileno())
+            try:verify_format(p,"image",suffix)
+            except RuntimeError:raise HTTPException(422,"Image format mismatch") from None
+            c.execute("INSERT INTO identities VALUES(?,?,?,0)",(i,display,prefix))
+            c.execute("INSERT INTO identity_images VALUES(?,?,?,?,?,?,0)",(img,i,name,suffix,size,digest))
+            fd=os.open(root,os.O_RDONLY|os.O_DIRECTORY)
+            try:os.fsync(fd)
+            finally:os.close(fd)
+            c.commit()
+        except Exception:
+            c.rollback();p.unlink(missing_ok=True);raise
+        return {"id":i,"name":display,"slug":prefix,"filename":name,"reused":False}
+
 def upload_action(s,data,images):
+    if data["library_action"]=="save_reference":return save_reference(s,images)
     i=data.get("identity_id")
     if not isinstance(i,str) or not re.fullmatch(r"[a-f0-9]{32}",i):raise HTTPException(422,"Invalid identity ID")
     if data.get("replace_id") is not None and (not isinstance(data["replace_id"],str) or not re.fullmatch(r"[a-f0-9]{32}",data["replace_id"])):raise HTTPException(422,"Invalid replacement ID")

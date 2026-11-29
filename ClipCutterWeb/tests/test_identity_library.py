@@ -70,6 +70,30 @@ class IdentityTests(unittest.TestCase):
         self.assertEqual(lib.upload_action(self.s,{"library_action":"upload","identity_id":i},[self.img()])["saved"],1)
         self.assertEqual(len(lib.listing(self.s)[0]["images"]),1)
 
+    def test_save_reference_filename_and_reuse(self):
+        original=lib.upload_action(self.s,{"library_action":"save_reference"},[self.img(name="Alex Eala.png")])
+        self.assertEqual(original["filename"],"Alex Eala.png")
+        self.assertEqual(original["slug"],"Alex_Eala")
+        self.assertFalse(original["reused"])
+        again=lib.save_reference(Store("owner",self.base),[self.img(name="Alex Eala.png")])
+        self.assertTrue(again["reused"]);self.assertEqual(original["id"],again["id"])
+        self.assertEqual(len(lib.listing(self.s)),1)
+        collision=lib.save_reference(self.s,[self.img(PNG+b"new",name="Alex Eala.png")])
+        self.assertNotEqual(collision["id"],original["id"])
+        self.assertEqual(collision["filename"],"Alex Eala.png")
+        self.assertNotEqual(collision["slug"],original["slug"])
+        self.assertEqual(len(lib.listing(self.s)),2)
+        self.assertEqual(lib.listing(Store("other",self.base)),[])
+        with self.assertRaises(HTTPException):lib.save_reference(self.s,[self.img(b"invalid",name="invalid.png")])
+        self.assertEqual(len(lib.listing(self.s)),2)
+        job=self.job(original["id"],"a")
+        self.assertEqual(job["settings"]["reference_uploads"],[hashlib.sha256(PNG).hexdigest()])
+        lib.delete(self.s,original["id"])
+        self.assertEqual(len(lib.listing(self.s)),1)
+        tmp=self.base/"stage";tmp.mkdir();manifest=[]
+        stage_uploads(self.s,job["id"],job["settings"]["reference_uploads"],tmp,manifest,1000)
+        self.assertEqual((tmp/manifest[0]["file"]).read_bytes(),PNG)
+
     def test_replace_snapshot(self):
         i=lib.create(self.s,"Person")["id"];lib.add_files(self.s,i,[self.img()])
         old=lib.listing(self.s)[0]["images"][0]
