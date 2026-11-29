@@ -107,3 +107,11 @@
 #studio .studio-settings-dialog button:disabled{opacity:.5;cursor:not-allowed}
 #studio .studio-settings-dialog .studio-actions{margin-top:10px}
 #studio .studio-settings-dialog input,#studio .studio-settings-dialog select{box-sizing:border-box;min-width:0}
+
+/* Compact saved-reference picker. */
+#studio .studio-saved-reference-row{display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:end;gap:8px}
+#studio .studio-saved-reference-row select{min-width:0}
+#studio .studio-saved-reference-row button{height:40px;white-space:nowrap}
+#studio #reference-details{margin:6px 0 8px}
+#studio #reference-details button{font-size:11px;padding:4px 7px}
+@media(max-width:480px){#studio .studio-saved-reference-row{grid-template-columns:minmax(0,1fr)}}
