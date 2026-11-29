@@ -47,6 +47,17 @@ class Tests(unittest.TestCase):
             self.store.transition(jid,"awaiting_input","staging","intake")
             self.store.transition(jid,"staging","ready","verified")
         return jid
+    def test_rotated_trusted_image_starts_existing_ready_queue(self):
+        self.job()
+        with patch.object(self.api,"group",wraps=self.api.group) as group:
+            old=self.api.group()
+            old["container"]["image"]="ghcr.io/other/image:latest"
+            group.side_effect=[old, {**old,"container":{"image":IMAGE[:-64]+"2"*64}}]
+            self.assertEqual(self.tick(),"untrusted_gpu_image")
+            self.assertEqual(self.api.posts,[])
+            self.assertEqual(self.tick(),"start_pending_confirmation")
+            self.assertEqual(self.api.posts,[("start",None)])
+
     def test_confirmed_stopped_sleeps_until_verified_auto_work(self):
         with patch.object(self.api,"group",wraps=self.api.group) as group:
             self.assertEqual(self.tick(),"idle_stopped")

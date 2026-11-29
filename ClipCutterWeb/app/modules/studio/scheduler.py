@@ -216,7 +216,7 @@ def main():
         try:fcntl.flock(lock,fcntl.LOCK_EX|fcntl.LOCK_NB)
         except BlockingIOError:raise SystemExit("Scheduler already running")
         api=SaladAPI(cfg,key)
-        worker=WorkerClient(cfg.worker_gateway,token,key,os.environ.get("CLIPCUTTER_APPROVED_WORKER_SHA",""))
+        worker=WorkerClient(cfg.worker_gateway,token,key,None)
         scheduler=Scheduler(store,api,worker,cfg)
         try:
             while True:

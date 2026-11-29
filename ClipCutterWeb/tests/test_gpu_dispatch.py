@@ -262,6 +262,18 @@ class DispatchTests(unittest.TestCase):
                 self.assertTrue(self.dispatch.drive_delivery_tick(self.jid,"folder",None,[]))
         finally:
             release.set();self.dispatch.close()
+    def test_unsubmitted_attempt_rotates_but_remote_intent_stays_pinned(self):
+        self.dispatch.prepare(self.jid)
+        self.client.expected_sha="2"*40
+        self.dispatch.tick(self.jid)
+        row=self.dispatch._row(self.jid)
+        self.assertEqual(row["worker_sha"],"2"*40)
+        self.assertEqual(self.client.creates,1)
+        self.client.expected_sha="3"*40
+        with self.assertRaisesRegex(DispatchError,"reconcile recorded attempt"):
+            self.dispatch.tick(self.jid)
+        self.assertEqual(self.client.creates,1)
+
     def test_worker_origin_rejects_untrusted(self):
         with self.assertRaises(DispatchError):WorkerClient("https://example.org","x"*32,"y"*32,"1"*40,approved_gateway="https://example.org")
         with self.assertRaises(DispatchError):WorkerClient("https://a.salad.cloud","x"*32,"y"*32,"1"*40,approved_gateway="https://b.salad.cloud")

@@ -3,12 +3,21 @@ import unittest
 from unittest.mock import patch
 import httpx
 from pydantic import ValidationError
-from app.modules.studio.gpu import GPUSettings, GPUUpdate, GPUStore, image_pull_percent, read_status, group_path
+from app.modules.studio.gpu import GPUSettings, GPUUpdate, GPUStore, image_pull_percent, read_status, group_path, group_blocker
 from app.modules.studio.store import Store
 import test_admin_security
 
 API="/api/v1/gpu"
 class GPUContractTests(unittest.TestCase):
+    def test_trusted_image_rotation_policy(self):
+        repo="ghcr.io/dilshadshahsyed883-cmd/clipcutter-gpu-private-test"
+        group={"replicas":1,"autostart_policy":False,"scheduled_scaling_enabled":False}
+        old=repo+"@sha256:"+"1"*64
+        for image in (old,repo+"@sha256:"+"2"*64,repo+":"+"a"*40):
+            self.assertIsNone(group_blocker({**group,"container":{"image":image}},old))
+        for image in (None,repo+":latest",repo+"-fake@sha256:"+"2"*64,"docker.io/other/image:latest"):
+            self.assertEqual(group_blocker({**group,"container":{"image":image}},old),"untrusted_gpu_image")
+
     def test_defaults_and_units(self):
         cfg=GPUSettings()
         self.assertEqual((cfg.auto_start,cfg.image_pull_threshold,cfg.image_pull_seconds,cfg.salad_max_reallocations,cfg.salad_reallocate_cooldown),(False,8,20,3,30))

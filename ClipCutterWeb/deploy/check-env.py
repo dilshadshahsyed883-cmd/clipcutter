@@ -36,18 +36,18 @@ def validate(values):
         "CLIPCUTTER_ADMIN_SESSION_SECRET", "CLIPCUTTER_WEB_PORT"}
     gpu = {"CLIPCUTTER_SCHEDULER_ENABLED", "CLIPCUTTER_LIFECYCLE_ENABLED",
         "CLIPCUTTER_APPROVED_OWNER", "CLIPCUTTER_APPROVED_SALAD_GROUP",
-        "CLIPCUTTER_APPROVED_WORKER_GATEWAY", "CLIPCUTTER_APPROVED_WORKER_SHA",
-        "CLIPCUTTER_APPROVED_GPU_IMAGE"}
+        "CLIPCUTTER_APPROVED_WORKER_GATEWAY"}
+    legacy = {"CLIPCUTTER_APPROVED_WORKER_SHA", "CLIPCUTTER_APPROVED_GPU_IMAGE"}
     optional = {"CLIPCUTTER_SALAD_API_KEY", "CLIPCUTTER_WORKER_API_TOKEN",
         "CLIPCUTTER_YOUTUBE_DISPATCH_ENABLED", "CLIPCUTTER_DRIVE_DELIVERY_ENABLED",
         "CLIPCUTTER_APPROVED_DRIVE_OUTPUT_FOLDERS", "CLIPCUTTER_DRIVE_DELIVERY_REMOTE"}
-    if not required <= set(values) or set(values) - required - gpu - optional:
+    if not required <= set(values) or set(values) - required - gpu - optional - legacy:
         raise SystemExit("Missing or unexpected private configuration keys")
     for key in ("CLIPCUTTER_SCHEDULER_ENABLED", "CLIPCUTTER_LIFECYCLE_ENABLED",
                 "CLIPCUTTER_YOUTUBE_DISPATCH_ENABLED", "CLIPCUTTER_DRIVE_DELIVERY_ENABLED"):
         if key in values and values[key] not in ("0", "1"):
             raise SystemExit("Invalid private feature flag")
-    if gpu & set(values):
+    if (gpu | legacy) & set(values):
         if not gpu <= set(values):
             raise SystemExit("Incomplete private GPU configuration")
         if values["CLIPCUTTER_APPROVED_OWNER"].casefold() != values["CLIPCUTTER_ADMIN_USERNAME"].casefold():
@@ -66,9 +66,9 @@ def validate(values):
             valid = False
         if not valid:
             raise SystemExit("Invalid approved worker gateway")
-        if not re.fullmatch(r"[a-f0-9]{40}", values["CLIPCUTTER_APPROVED_WORKER_SHA"]):
+        if "CLIPCUTTER_APPROVED_WORKER_SHA" in values and not re.fullmatch(r"[a-f0-9]{40}", values["CLIPCUTTER_APPROVED_WORKER_SHA"]):
             raise SystemExit("Invalid approved worker SHA")
-        if not re.fullmatch(r"ghcr\.io/dilshadshahsyed883-cmd/clipcutter-gpu-private-test@sha256:[a-f0-9]{64}", values["CLIPCUTTER_APPROVED_GPU_IMAGE"]):
+        if "CLIPCUTTER_APPROVED_GPU_IMAGE" in values and not re.fullmatch(r"ghcr\.io/dilshadshahsyed883-cmd/clipcutter-gpu-private-test@sha256:[a-f0-9]{64}", values["CLIPCUTTER_APPROVED_GPU_IMAGE"]):
             raise SystemExit("Invalid approved GPU digest")
     if "CLIPCUTTER_WORKER_API_TOKEN" in values and len(values["CLIPCUTTER_WORKER_API_TOKEN"]) < 32:
         raise SystemExit("Invalid private worker token")

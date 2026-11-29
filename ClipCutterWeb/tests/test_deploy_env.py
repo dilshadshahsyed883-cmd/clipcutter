@@ -34,11 +34,17 @@ class DeployEnvTests(unittest.TestCase):
         self.assertEqual(check_env.validate(self.base),18874)
         self.assertEqual(check_env.validate(self.base|self.gpu),18874)
 
+    def test_rotation_without_legacy_pins(self):
+        values=self.base|self.gpu
+        del values["CLIPCUTTER_APPROVED_GPU_IMAGE"]
+        del values["CLIPCUTTER_APPROVED_WORKER_SHA"]
+        self.assertEqual(check_env.validate(values),18874)
+
     def test_unknown_or_missing_key(self):
         with self.assertRaises(SystemExit):
             check_env.validate(self.base|{"UNEXPECTED":"x"})
         values=self.base|self.gpu
-        del values["CLIPCUTTER_APPROVED_GPU_IMAGE"]
+        del values["CLIPCUTTER_APPROVED_SALAD_GROUP"]
         with self.assertRaises(SystemExit):
             check_env.validate(values)
 
