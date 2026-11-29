@@ -108,6 +108,8 @@ class StudioLayoutTests(unittest.TestCase):
         self.assertIn('renderOutputJobs(complete)',js)
         self.assertIn('row.body.append($("output-job-detail"))',js)
         self.assertIn('Download JSON',js)
+        self.assertIn('/gpu-scan-json',js)
+        self.assertIn('job.gpu_scan_available',js)
         self.assertIn('downloadZip(job.id,true,zip)',js)
         self.assertIn('deleteJob(job,remove,$("output-job-status"))',js)
         self.assertNotIn('Rename clip',js)
