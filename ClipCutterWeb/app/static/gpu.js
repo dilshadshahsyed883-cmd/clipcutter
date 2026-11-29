@@ -139,7 +139,8 @@
   api("/config").then(cfg=>{apply(cfg);return refreshStatus();}).catch(error=>{$("gpu-capability").textContent=error.message;});
   const defaultsForm=$("extractor-defaults-form"),defaultsFields=$("extractor-defaults-fields");
   function applyDefaults(cfg){
-    for(const k of ["output_folder","reference_mode","mode","threshold","scan_quality"])defaultsForm.elements[k].value=cfg[k]??"";
+    for(const k of ["output_folder","mode","threshold","scan_quality"])defaultsForm.elements[k].value=cfg[k]??"";
+    defaultsForm.elements.reference_mode.value="library";
     defaultsFields.disabled=false;
   }
   async function saveDefaults(data){
