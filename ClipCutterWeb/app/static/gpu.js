@@ -1,5 +1,25 @@
 (() => {
-  const $ = id => document.getElementById(id), form = $("gpu-form"), fields = $("gpu-fields");
+  const $ = id => document.getElementById(id), form = $("gpu-form"), fields = $("gpu-fields"), automationFields = $("gpu-automation-fields");
+  let savedConfig=null;
+  function disableConfig(value){fields.disabled=value;automationFields.disabled=value;}
+  for(const trigger of document.querySelectorAll("[data-open-dialog]")){
+    trigger.onclick=()=>{
+      const dialog=$(trigger.dataset.openDialog);
+      if(saving)return;
+      if(savedConfig&&(dialog.id==="gpu-connection"||dialog.id==="gpu-automation"))loadConfigFields(savedConfig);
+      dialog.showModal();
+    };
+  }
+  for(const dialog of document.querySelectorAll(".studio-settings-dialog")){
+    dialog.querySelector("[data-close-dialog]").onclick=()=>dialog.close();
+    dialog.addEventListener("cancel",e=>{if(saving)e.preventDefault();});
+    dialog.addEventListener("close",()=>{
+      if(dialog.id==="gpu-connection"){
+        for(const k of ["salad_key","worker_key"])form.elements[k].value="";
+      }
+      if(dialog.id==="gpu-proxy")$("proxy-profile-form").elements.password.value="";
+    });
+  }
   const stringKeys = ["salad_organization","salad_project","salad_container_group","worker_gateway"];
   const numberKeys = ["image_pull_threshold","image_pull_seconds","salad_max_reallocations","salad_reallocate_cooldown","parallel"];
   let csrf = null, saving = false, refreshing = false, acting = false, configured = false;
@@ -31,15 +51,20 @@
     const f=form.elements;
     $("gpu-rule").textContent="Keep the instance if image download reaches "+f.image_pull_threshold.value+"% within "+f.image_pull_seconds.value+" seconds. Otherwise reallocate up to "+f.salad_max_reallocations.value+" times per cycle, with "+f.salad_reallocate_cooldown.value+" seconds between attempts; after an exhausted cycle wait 5 minutes and retry automatically.";
   }
-  function apply(cfg) {
+  function loadConfigFields(cfg) {
     for (const k of [...stringKeys,...numberKeys,"auto_start"]) form.elements[k].value=String(cfg[k]);
     for (const k of ["salad_key","worker_key"]) form.elements[k].value="";
     for (const k of ["clear_salad_key","clear_worker_key"]) form.elements[k].checked=false;
+    rule();
+  }
+  function apply(cfg) {
+    savedConfig=cfg;
+    loadConfigFields(cfg);
     $("gpu-salad-key-state").textContent=cfg.salad_key_configured?"Key configured":"Key not configured";
     $("gpu-worker-key-state").textContent=cfg.worker_key_configured?"Token configured":"Token not configured";
     $("gpu-capability").textContent=cfg.message;
     configured=Boolean(cfg.group_configured&&cfg.salad_key_configured);
-    fields.disabled=false; $("gpu-refresh").disabled=!configured;
+    disableConfig(false); $("gpu-refresh").disabled=!configured;
     controls(cfg);
     rule();
   }
@@ -65,18 +90,22 @@
   }
   form.addEventListener("input",rule);
   form.addEventListener("submit",async event=>{
-    event.preventDefault(); if(saving)return;
-    const data={}, f=form.elements;
-    for(const k of stringKeys)data[k]=f[k].value.trim();
-    for(const k of numberKeys)data[k]=Number(f[k].value);
-    for(const k of ["salad_key","worker_key"])data[k]=f[k].value;
-    for(const k of ["clear_salad_key","clear_worker_key"])data[k]=f[k].checked;
-    data.auto_start=f.auto_start.value==="true";
-    saving=true;fields.disabled=true;
-    $("gpu-save-status").textContent="Saving…";
-    try{const cfg=await api("/config","POST",data);workerGroupStatus=null;apply(cfg);$("gpu-save-status").textContent=cfg.dispatch_enabled?"Saved.":"Saved. GPU scheduler not active.";setText("gpu-status","Status not checked for saved configuration.");clearInstances();}
-    catch(error){$("gpu-save-status").textContent=error.message;}
-    finally{fields.disabled=false;saving=false;}
+    event.preventDefault(); if(saving||!savedConfig)return;
+    const connection=$("gpu-connection").open, automation=$("gpu-automation").open;
+    if(!connection&&!automation)return;
+    const panel=connection?$("gpu-connection"):$("gpu-automation");
+    for(const el of panel.querySelectorAll("input,select"))if(!el.reportValidity())return;
+    const data={}, f=form.elements, note=connection?"gpu-connection-status":"gpu-save-status";
+    for(const k of stringKeys)data[k]=connection?f[k].value.trim():savedConfig[k];
+    for(const k of numberKeys)data[k]=automation?Number(f[k].value):savedConfig[k];
+    for(const k of ["salad_key","worker_key"])data[k]=connection?f[k].value:"";
+    for(const k of ["clear_salad_key","clear_worker_key"])data[k]=connection&&f[k].checked;
+    data.auto_start=automation?f.auto_start.value==="true":savedConfig.auto_start;
+    saving=true;disableConfig(true);
+    setText(note,"Saving…");
+    try{const cfg=await api("/config","POST",data);workerGroupStatus=null;apply(cfg);setText(note,cfg.dispatch_enabled?"Saved.":"Saved. GPU scheduler not active.");setText("gpu-status","Status not checked for saved configuration.");clearInstances();}
+    catch(error){setText(note,error.message);}
+    finally{disableConfig(false);saving=false;}
   });
   async function refreshStatus(live=false){
     if(saving||!configured||document.hidden)return;

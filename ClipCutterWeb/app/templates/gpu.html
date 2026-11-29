@@ -1,9 +1,15 @@
-<link rel="stylesheet" href="/static/studio.css?v=20261127-concat-margin-2">
+<link rel="stylesheet" href="/static/studio.css?v=20261129-gpu-dialogs-1">
 <div id="studio" data-kind="gpu">
-  <section class="content-card studio-card">
-    <form id="gpu-form">
-      <fieldset id="gpu-fields" disabled style="border:0;padding:0;margin:0;min-width:0">
-        <h3>Salad Connection Setup</h3>
+  <section class="content-card studio-card gpu-settings-bar" aria-label="GPU settings">
+    <button type="button" class="studio-secondary" data-open-dialog="gpu-connection" aria-haspopup="dialog">Salad Connection Setup</button>
+    <button type="button" class="studio-secondary" data-open-dialog="gpu-automation" aria-haspopup="dialog">Salad Worker Automation</button>
+    <button type="button" class="studio-secondary" data-open-dialog="gpu-defaults" aria-haspopup="dialog">Extractor Defaults</button>
+    <button type="button" class="studio-secondary" data-open-dialog="gpu-proxy" aria-haspopup="dialog">YouTube Download Proxy</button>
+  </section>
+  <form id="gpu-form" novalidate>
+    <dialog id="gpu-connection" class="studio-settings-dialog" aria-labelledby="gpu-connection-title">
+    <div class="studio-heading"><h2 id="gpu-connection-title">Salad Connection Setup</h2><button type="button" class="studio-secondary" data-close-dialog>Close</button></div>
+      <fieldset id="gpu-fields" disabled>
 
         <div class="studio-grid">
           <label>Organization slug<input name="salad_organization" pattern="[a-z][a-z0-9-]{0,61}[a-z0-9]" maxlength="63"></label>
@@ -15,7 +21,12 @@
           <label class="studio-check"><input name="clear_salad_key" type="checkbox"> Remove saved Salad key</label>
           <label class="studio-check"><input name="clear_worker_key" type="checkbox"> Remove saved worker token</label>
         </div>
-        <h3>Salad Worker Automation</h3>
+        <div class="studio-actions"><button type="submit" id="gpu-save-connection">Save Connection Settings</button><span id="gpu-connection-status" role="status"></span></div>
+      </fieldset>
+    </dialog>
+    <dialog id="gpu-automation" class="studio-settings-dialog" aria-labelledby="gpu-automation-title">
+    <div class="studio-heading"><h2 id="gpu-automation-title">Salad Worker Automation</h2><button type="button" class="studio-secondary" data-close-dialog>Close</button></div>
+      <fieldset id="gpu-automation-fields" disabled>
         <div class="studio-grid">
           <label>Operating mode<select name="auto_start"><option value="false">Manual</option><option value="true">Automatic</option></select></label>
           <label>Minimum image download (%)<input name="image_pull_threshold" type="number" min="1" max="100" step="1" required></label>
@@ -27,10 +38,10 @@
         <details class="studio-advanced"><summary>Automation rules</summary><p id="gpu-rule" class="studio-note" aria-live="polite"></p><p class="studio-note">Auto-stop: 60 seconds after queue and verified deliveries finish.</p></details>
         <div class="studio-actions"><button type="submit" id="gpu-save">Save Automation Settings</button><span id="gpu-save-status" role="status"></span></div>
       </fieldset>
-    </form>
-  </section>
-  <section class="content-card studio-card">
-    <h2>Extractor Defaults</h2>
+    </dialog>
+  </form>
+  <dialog id="gpu-defaults" class="studio-settings-dialog" aria-labelledby="gpu-defaults-title">
+    <div class="studio-heading"><h2 id="gpu-defaults-title">Extractor Defaults</h2><button type="button" class="studio-secondary" data-close-dialog>Close</button></div>
     <p class="studio-note">Saved settings apply to new requests only.</p>
     <form id="extractor-defaults-form">
       <fieldset id="extractor-defaults-fields" disabled style="border:0;padding:0;margin:0;min-width:0">
@@ -44,9 +55,10 @@
         <div class="studio-actions"><button type="submit">Save Defaults</button><button type="button" class="studio-secondary" id="extractor-defaults-reset">Reset Defaults</button><span id="extractor-defaults-status" role="status"></span></div>
       </fieldset>
     </form>
-  </section>
-  <section class="content-card studio-card">
-    <div class="studio-heading"><h2>YouTube Download Proxy</h2><span id="proxy-active-status" class="studio-note">Loading…</span></div>
+  </dialog>
+  <dialog id="gpu-proxy" class="studio-settings-dialog" aria-labelledby="gpu-proxy-title">
+    <div class="studio-heading"><h2 id="gpu-proxy-title">YouTube Download Proxy</h2><button type="button" class="studio-secondary" data-close-dialog>Close</button></div>
+    <span id="proxy-active-status" class="studio-note">Loading…</span>
     <p class="studio-note">YouTube always uses the active proxy. Drive and GPU traffic remain direct.</p>
     <fieldset id="proxy-fields" disabled style="border:0;padding:0;margin:0;min-width:0">
       <form id="proxy-profile-form">
@@ -64,7 +76,7 @@
       <div class="studio-table-wrap"><table class="studio-table"><thead><tr><th>Profile</th><th>Status</th><th>Username</th><th>Actions</th></tr></thead><tbody id="proxy-profiles"></tbody></table></div>
       <p id="proxy-status" role="status" class="studio-note"></p>
     </fieldset>
-  </section>
+  </dialog>
   <section class="content-card studio-card">
     <div class="studio-heading"><h2>Worker status</h2><button type="button" id="gpu-refresh" class="studio-secondary" disabled>Refresh Salad status</button></div>
     <span class="studio-status-chip" id="gpu-capability" role="status">Loading…</span>
@@ -79,4 +91,4 @@
     <form class="studio-actions" method="get" action="/api/v1/studio/performance-report"><label for="report-hours">Performance report</label><select id="report-hours" name="hours"><option value="1">Last hour</option><option value="24" selected>Last 24 hours</option><option value="168">Last 7 days</option></select><button type="submit" class="studio-secondary">Download Report</button></form>
   </section>
 </div>
-<script defer src="/static/gpu.js?v=20261129-active-proxy-1"></script>
+<script defer src="/static/gpu.js?v=20261129-gpu-dialogs-1"></script>

@@ -5,7 +5,6 @@ import json
 import os
 import re
 import shutil
-import tempfile
 from contextlib import contextmanager,ExitStack
 from pathlib import Path
 from uuid import uuid4
@@ -13,8 +12,7 @@ from fastapi import HTTPException,UploadFile
 from pydantic import BaseModel,Field
 from .store import safe_dir
 from .uploads import transfer,create_uploaded,MAX_IMAGE_BYTES,MAX_BYTES,MAX_IMAGES
-from .intake import Bridge,verify_format,TYPES,RESERVE
-from .contracts import drive_link
+from .intake import verify_format,TYPES,RESERVE
 
 class Name(BaseModel):
     name:str=Field(min_length=1,max_length=100)
@@ -150,22 +148,7 @@ def upload_action(s,data,images):
     if not isinstance(i,str) or not re.fullmatch(r"[a-f0-9]{32}",i):raise HTTPException(422,"Invalid identity ID")
     if data.get("replace_id") is not None and (not isinstance(data["replace_id"],str) or not re.fullmatch(r"[a-f0-9]{32}",data["replace_id"])):raise HTTPException(422,"Invalid replacement ID")
     if data["library_action"]=="upload":return add_files(s,i,images,data.get("replace_id"))
-    if data["library_action"]!="import" or images:raise HTTPException(422,"Invalid library action")
-    try:link=drive_link(data.get("link"))
-    except (ValueError,TypeError,AttributeError):raise HTTPException(422,"Invalid Drive image link") from None
-    bridge=Bridge();root=init(s)
-    try:
-        rows=bridge.discover(link,"image")
-        if len(rows)>MAX_IMAGES:raise HTTPException(422,"Maximum 12 images per identity")
-        with tempfile.TemporaryDirectory(dir=root) as tmp,ExitStack() as stack:
-            files=[];total=0
-            for n,row in enumerate(rows):
-                path=Path(tmp)/str(n)
-                meta=bridge.request("download",{"row":row,"kind":"image"},path,"image",min(MAX_IMAGE_BYTES,MAX_BYTES-total))
-                total+=meta["size"]
-                files.append(UploadFile(filename=meta["name"],file=stack.enter_context(path.open("rb"))))
-            return add_files(s,i,files)
-    except RuntimeError as exc:raise HTTPException(502,str(exc)[:200]) from None
+    raise HTTPException(422,"Identity library accepts PC uploads only")
 
 def create_request(s,data,*,fixed=False):
     with locked(s) as root,ExitStack() as stack:

@@ -61,6 +61,15 @@ class IdentityTests(unittest.TestCase):
         names.change(self.s,j,names.Change(action="delete",ids=[a[0]["name"]]))
         self.assertEqual(len(names.visible(self.s,j)["outputs"]),1)
         self.assertEqual(len(self.s.output_list(j)),2)
+    def test_library_rejects_drive_import(self):
+        i=lib.create(self.s,"PC only")["id"]
+        with self.assertRaises(HTTPException) as e:
+            lib.upload_action(self.s,{"library_action":"import","identity_id":i,"link":"https://drive.google.com/drive/folders/abcdef123456789"},[])
+        self.assertEqual(e.exception.status_code,422)
+        self.assertEqual(lib.listing(self.s)[0]["images"],[])
+        self.assertEqual(lib.upload_action(self.s,{"library_action":"upload","identity_id":i},[self.img()])["saved"],1)
+        self.assertEqual(len(lib.listing(self.s)[0]["images"]),1)
+
     def test_replace_snapshot(self):
         i=lib.create(self.s,"Person")["id"];lib.add_files(self.s,i,[self.img()])
         old=lib.listing(self.s)[0]["images"][0]
