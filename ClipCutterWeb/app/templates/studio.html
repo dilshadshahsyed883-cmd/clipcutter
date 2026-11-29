@@ -1,8 +1,8 @@
-<link rel="stylesheet" href="/static/studio.css?v=20261127-dominant-analyzer-1">
+<link rel="stylesheet" href="/static/studio.css?v=20261129-simple-1">
 <div id="studio" data-kind="{{ page.key }}">
 <nav class="studio-subtabs" aria-label="{{ page.title }} sections">
 <button type="button" data-view="new" aria-pressed="true" aria-controls="studio-new">{{ 'New Request' if page.key == 'extractor' else 'New Analysis' }}</button>
-<button type="button" data-view="queue" aria-pressed="false" aria-controls="studio-queue">Queue</button>
+{% if page.key != 'extractor' %}<button type="button" data-view="queue" aria-pressed="false" aria-controls="studio-queue">Queue</button>{% endif %}
 <button type="button" data-view="results" aria-pressed="false" aria-controls="studio-results">{{ 'Outputs' if page.key == 'extractor' else 'Results' }}</button>
 </nav>
 <p id="studio-status" role="status" aria-live="polite" class="studio-feedback"></p>
@@ -11,9 +11,12 @@
 <form id="studio-form">
 <div class="studio-grid {% if page.key == 'extractor' %}studio-input-row{% endif %}">
 <label>Source link (Drive / YouTube) <input name="source" type="url" required maxlength="2048" placeholder="Paste video or Drive URL" autocomplete="off"></label>
-<label>Output Drive folder (optional) <input name="output_folder" type="url" maxlength="2048" placeholder="Paste folder URL" autocomplete="off"></label>
 {% if page.key == 'extractor' %}
-<label>Reference source <select name="reference_mode"><option value="library">Identity Library</option><option value="upload">Upload from PC</option><option value="drive">Google Drive</option></select></label>
+<input name="output_folder" type="hidden" value="">
+<input name="reference_mode" type="hidden" value="library">
+<input name="mode" type="hidden" value="reference">
+<input name="threshold" type="hidden" value="0.40">
+<input name="scan_quality" type="hidden" value="balanced">
 <div class="studio-reference-control">
 <label id="reference-drive" hidden>Reference images <input name="reference_link" type="url" maxlength="2048" placeholder="Paste image or folder URL" autocomplete="off" disabled></label>
 <div id="reference-library-control"><label for="reference-library-open">Reference identity</label><button type="button" class="studio-secondary studio-file-button" id="reference-library-open"><span id="reference-identity-label">Choose identity</span><span aria-hidden="true">+</span></button></div>
@@ -23,32 +26,16 @@
 <button type="button" class="studio-secondary studio-file-button" id="reference-browse" aria-describedby="reference-limits"><span id="reference-count">Choose images</span><span aria-hidden="true">+</span></button>
 </div>
 </div>
+{% else %}
+<label>Output Drive folder (optional) <input name="output_folder" type="url" maxlength="2048" placeholder="Paste folder URL" autocomplete="off"></label>
 {% endif %}
 </div>
 {% if page.key == 'extractor' %}
+<p id="source-note" class="studio-note" hidden>YouTube intake is video-only; Drive inputs retain their original audio.</p>
 <div id="reference-library-summary" class="studio-note" aria-live="polite"></div>
 <div id="reference-details"><small id="reference-limits">JPG, PNG, WEBP · Up to 12 images · 10 MiB each · 120 MiB total</small><div id="reference-preview" aria-live="polite"></div></div>
 {% endif %}
 {% if page.key == 'extractor' %}
-<h3>Scan settings</h3>
-<div class="studio-grid">
-<label>Method <select name="mode"><option value="reference">Reference-based appearance scan</option><option value="manual">Manual A/B ranges</option></select></label>
-<label>Match threshold <input name="threshold" type="number" min="0" max="1" step=".01" value=".40" required></label>
-<label>Scan quality <select name="scan_quality"><option>rapid</option><option selected>balanced</option><option>thorough</option></select></label>
-</div>
-<h3>Encoding settings</h3>
-<div class="studio-grid">
-<label class="studio-check"><input type="checkbox" name="gpu_clip_extraction" checked> GPU Clip Extraction</label>
-<label>Cut mode <select name="cut_mode"><option value="accurate">Exact cut</option><option value="copy">Keyframe stream copy</option></select></label>
-<label>Output <select name="stitched"><option value="false">Separate clips</option><option value="true">Stitched video</option></select></label>
-<label>Audio <select name="include_audio"><option value="true">Include</option><option value="false">Remove</option></select></label>
-<label>Quality (%) <input name="quality" type="number" min="50" max="100" value="100" required></label>
-<label>Size limit <select name="max_short_side"><option value="0">Original</option><option>720</option><option>1080</option><option>1440</option></select></label>
-<label>Framing <select name="framing"><option value="whole">Whole picture</option><option value="dynamic">Follow person</option><option value="landscape">Landscape only</option><option value="portrait">Portrait only</option><option value="square">Square only</option></select></label>
-<label class="studio-check"><input id="strict-limits" type="checkbox"> Strict duration limits</label>
-<label>Minimum seconds <input name="minimum" type="number" min=".1" max="600" step=".001" value="2.5" disabled></label>
-<label>Maximum seconds <input name="maximum" type="number" min=".1" max="600" step=".001" value="4" disabled></label>
-</div>
 <div id="manual-ranges" hidden><h3>Manual clip ranges (seconds)</h3><div id="range-list"></div><button type="button" id="add-range" class="studio-secondary">Add range</button></div>
 {% else %}
 <details class="studio-advanced"><summary>Advanced settings</summary>
@@ -61,7 +48,7 @@
 </div>
 <h3>Ignore regions (normalized 0–1, x / y / width / height)</h3><div id="region-list"></div><button type="button" id="add-region" class="studio-secondary">Add region</button></details>
 {% endif %}
-<div class="studio-actions"><button type="submit" id="save-request">{{ "Save Request" if page.key == "extractor" else "Save Analysis" }}</button></div>
+<div class="studio-actions"><button type="submit" id="save-request" {% if page.key == "extractor" %}disabled{% endif %}>{{ "Save Request" if page.key == "extractor" else "Save Analysis" }}</button></div>
 </form>
 {% if page.key == "extractor" %}
 <dialog id="identity-dialog" class="studio-identity-dialog" aria-labelledby="identity-title">
@@ -76,7 +63,7 @@
 </div></dialog>
 {% endif %}
 </section>
-<section class="content-card studio-card" id="studio-queue" data-panel="queue" hidden>
+<section class="content-card studio-card" id="studio-queue" data-panel="queue" {% if page.key != "extractor" %}hidden{% endif %}>
 <div class="studio-heading"><h2>Request queue</h2><div class="studio-actions"><span id="queue-status" role="status" class="studio-status-chip">Checking…</span><button id="queue-pause" class="studio-secondary" type="button" disabled>Pause Queue</button><button id="queue-resume" type="button" disabled>Resume Queue</button></div></div>
 
  <div class="studio-table-wrap"><table class="studio-table"><thead><tr><th>Request</th><th>State</th><th>Progress</th><th>Message</th><th>Actions</th></tr></thead><tbody id="request-rows"></tbody></table></div>
@@ -97,4 +84,4 @@
 <h2>{{ "Verified outputs" if page.key == "extractor" else "Analysis results" }}</h2>{% if page.key == "extractor" %}<label>Identity filter <select id="output-identity-filter"><option value="">All identities</option></select></label>{% endif %}<label>Completed request <select id="result-request"><option value="">Select a request</option></select></label><div id="person-results"></div><p id="output-status" role="status">Select Outputs on a request to inspect its available files.</p>
 {% if page.key == "extractor" %}<div id="output-controls" class="studio-actions" hidden><label>Output view <select id="output-view"><option value="list">List</option><option value="grid">Thumbnail grid</option></select></label><button type="button" id="output-select-all" class="studio-secondary">Select All</button><button type="button" id="output-deselect-all" class="studio-secondary">Deselect All</button><button type="button" id="output-delete-selected" class="studio-danger">Delete Selected</button><span class="studio-note">Rename/delete here affects the local library only; delivered Drive files are unchanged.</span><button type="button" id="output-zip" class="studio-secondary">Download Selected ZIP</button></div>{% endif %}<div id="output-list"></div><video id="output-preview" controls preload="metadata" hidden></video>
 </section>
-</div><script defer src="/static/studio.js?v=20261127-person-extract-1"></script>
+</div><script defer src="/static/studio.js?v=20261129-simple-1"></script>
