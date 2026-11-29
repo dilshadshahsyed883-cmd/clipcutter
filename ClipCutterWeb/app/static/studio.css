@@ -115,3 +115,14 @@
 #studio #reference-details{margin:6px 0 8px}
 #studio #reference-details button{font-size:11px;padding:4px 7px}
 @media(max-width:480px){#studio .studio-saved-reference-row{grid-template-columns:minmax(0,1fr)}}
+
+/* Completed jobs expand inline; action buttons never toggle the clip panel. */
+#output-jobs{display:grid;gap:8px}
+.studio-job-card{border:1px solid #dce3ef;border-radius:9px;min-width:0}
+.studio-job-header{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:9px 12px;flex-wrap:wrap}
+.studio-card .studio-job-toggle{flex:1;text-align:left;background:transparent;color:#172033;min-width:180px;overflow-wrap:anywhere}
+.studio-job-toggle::before{content:"▸";margin-right:9px}
+.studio-job-toggle[aria-expanded=true]::before{content:"▾"}
+.studio-job-body{border-top:1px solid #dce3ef;padding:12px;min-width:0}
+.studio-job-download{display:inline-flex;align-items:center;text-decoration:none;border-radius:8px;padding:8px 12px;font-weight:600;font-size:13px}
+.studio-job-actions{gap:7px}

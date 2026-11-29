@@ -1,5 +1,5 @@
 from fastapi import APIRouter, Depends, HTTPException, File, Form, UploadFile
-from fastapi.responses import FileResponse, PlainTextResponse
+from fastapi.responses import FileResponse, PlainTextResponse, JSONResponse
 from .performance import report
 from starlette.background import BackgroundTask
 from . import identity_library as lib, output_names as names
@@ -85,6 +85,10 @@ def listing(kind:Literal["extractor","analyzer"],s:Store=Depends(store)):
     for row in rows:
         if row["id"] in snapshots:
             x=snapshots[row["id"]];row.update(identity_id=x["identity_id"],identity_name=x["label"])
+    if kind=="extractor":
+        summaries=names.summaries(s,[row["id"] for row in rows if row["state"]=="completed"])
+        for row in rows:
+            if row["id"] in summaries:row.update(summaries[row["id"]])
     return {"requests":rows,"paused":Control(s).snapshot()["paused"]}
 
 @router.post("/queue/{action}",dependencies=[Depends(require_csrf)])
@@ -158,6 +162,12 @@ def manage_outputs(job:str,data:names.Change,s:Store=Depends(store)):return name
 def zip_outputs(job:str,data:lib.Selection,s:Store=Depends(store)):
     path=names.make_zip(s,job,data.ids)
     return FileResponse(path,media_type="application/zip",filename="clips-"+job[:8]+".zip",background=BackgroundTask(path.unlink,missing_ok=True))
+
+@router.get("/requests/{job}/output-manifest")
+def output_manifest(job:str,s:Store=Depends(store)):
+    data=names.manifest(s,job)
+    return JSONResponse(data,headers={"Content-Disposition":'attachment; filename="clips-'+job[:8]+'.json"',
+        "Cache-Control":"private, no-store","X-Content-Type-Options":"nosniff"})
 
 @router.get("/requests/{job}/outputs/{name}")
 def download(job:str,name:str,preview:bool=False,s:Store=Depends(store)):

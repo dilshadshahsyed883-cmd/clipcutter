@@ -60,6 +60,14 @@ class IdentityTests(unittest.TestCase):
         p.unlink()
         names.change(self.s,j,names.Change(action="delete",ids=[a[0]["name"]]))
         self.assertEqual(len(names.visible(self.s,j)["outputs"]),1)
+        summary=names.summaries(self.s,[j])
+        self.assertEqual(summary[j],{"clip_count":1,"clip_duration_ms":1000})
+        manifest=names.manifest(self.s,j)
+        self.assertEqual(manifest["clip_count"],1)
+        self.assertEqual(manifest["clips"][0]["id"],a[1]["name"])
+        self.assertEqual(manifest["clips"][0]["duration_ms"],1000)
+        with self.assertRaises(HTTPException):names.manifest(Store("other",self.base),j)
+        with self.assertRaises(HTTPException):names.manifest(self.s,k)
         self.assertEqual(len(self.s.output_list(j)),2)
     def test_library_rejects_drive_import(self):
         i=lib.create(self.s,"PC only")["id"]

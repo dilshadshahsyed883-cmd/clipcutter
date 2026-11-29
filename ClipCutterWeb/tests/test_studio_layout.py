@@ -83,7 +83,7 @@ class StudioLayoutTests(unittest.TestCase):
     def test_identity_library_controls(self):
         env=Environment(loader=FileSystemLoader(ROOT/"app/templates"))
         html=env.get_template("studio.html").render(page={"key":"extractor","title":"Clip Extractor"})
-        for id in ("saved-reference","reference-files","reference-browse","reference-delete","reference-delete-confirm","output-zip","output-identity-filter"):
+        for id in ("saved-reference","reference-files","reference-browse","reference-delete","reference-delete-confirm","output-zip","output-jobs"):
             self.assertIn('id="'+id+'"',html)
         self.assertNotIn('id="identity-import"',html)
         self.assertNotIn('id="identity-drive-link"',html)
@@ -96,6 +96,22 @@ class StudioLayoutTests(unittest.TestCase):
         self.assertIn('api("/identity-requests","POST"',js)
         self.assertNotIn('library_action:"import"',(ROOT/"app/static/studio.js").read_text())
         self.assertNotIn('id="identity-dialog"',env.get_template("studio.html").render(page={"key":"analyzer","title":"Person Analyzer"}))
+
+    def test_completed_jobs_expand_inline(self):
+        env=Environment(loader=FileSystemLoader(ROOT/"app/templates"))
+        html=env.get_template("studio.html").render(page={"key":"extractor","title":"Clip Extractor"})
+        for control in ("output-jobs","output-job-detail","output-parking","output-job-status"):
+            self.assertIn('id="'+control+'"',html)
+        self.assertNotIn('id="result-request"',html)
+        self.assertNotIn('id="output-identity-filter"',html)
+        js=(ROOT/"app/static/studio.js").read_text()
+        self.assertIn('renderOutputJobs(complete)',js)
+        self.assertIn('row.body.append($("output-job-detail"))',js)
+        self.assertIn('Download JSON',js)
+        self.assertIn('downloadZip(job.id,true,zip)',js)
+        self.assertIn('deleteJob(job,remove,$("output-job-status"))',js)
+        self.assertNotIn('Rename clip',js)
+        self.assertNotIn('action:"rename"',js)
 
     def test_review_preview_and_output_view(self):
         env=Environment(loader=FileSystemLoader(ROOT/"app/templates"))
