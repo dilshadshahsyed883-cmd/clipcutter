@@ -3,10 +3,12 @@
  let csrf=null, key=null, lastPayload=null, saving=false, refreshing=false, selected=null, seq=0, refsSelected=[], previewUrls=[];
  const status=$("studio-status");
  const extras=new Set();
+ let defaultsReady=kind!=="extractor";
  form.addEventListener("invalid",e=>{const section=e.target.closest("details");if(section)section.open=true;},true);
  function setView(view){
+   if(kind==="extractor"&&view==="queue")view="new";
    root.querySelectorAll("[data-view]").forEach(b=>b.setAttribute("aria-pressed",String(b.dataset.view===view)));
-   root.querySelectorAll("[data-panel]").forEach(p=>p.hidden=p.dataset.panel!==view||(p.hasAttribute("data-extra")&&!extras.has(p.id)));
+   root.querySelectorAll("[data-panel]").forEach(p=>p.hidden=(p.dataset.panel!==view&&!(kind==="extractor"&&view==="new"&&p.dataset.panel==="queue"))||(p.hasAttribute("data-extra")&&!extras.has(p.id)));
    if(view!=="results"){$("output-preview").pause();$("review-video")?.pause();}
  }
  root.querySelectorAll("[data-view]").forEach(b=>b.onclick=()=>setView(b.dataset.view));
@@ -30,17 +32,15 @@
  }
  const values=id=>Array.from($(id).children).map(r=>Array.from(r.querySelectorAll("input")).map(i=>Number(i.value)));
  if(kind==="extractor"){
-   const mode=form.elements.mode, refs=form.elements.reference_link, strict=$("strict-limits");
-   const sync=()=>{const manual=mode.value==="manual";$("manual-ranges").hidden=!manual;refs.required=form.elements.reference_mode.value==="drive"&&(!manual||form.elements.framing.value!=="whole");$("range-list").querySelectorAll("input").forEach(i=>i.disabled=!manual);form.elements.minimum.disabled=form.elements.maximum.disabled=!strict.checked;};
+   const mode=form.elements.mode, refs=form.elements.reference_link;
+   const sync=()=>{const manual=mode.value==="manual";$("manual-ranges").hidden=!manual;refs.required=form.elements.reference_mode.value==="drive"&&!manual;$("range-list").querySelectorAll("input").forEach(i=>i.disabled=!manual);};
    $("add-range").onclick=()=>fields($("range-list"),["Start (s)","End (s)"],[0,2],1000);
-   $("add-range").click();mode.onchange=sync;form.elements.framing.onchange=sync;strict.onchange=sync;sync();
+   $("add-range").click();mode.onchange=sync;sync();
  }else $("add-region").onclick=()=>fields($("region-list"),["X","Y","Width","Height"],[0,0,.25,.25],32);
  function syncSource(){
    let yt=false;try{yt=["www.youtube.com","youtube.com","m.youtube.com","youtu.be"].includes(new URL(form.elements.source.value.trim()).hostname);}catch{}
    if(kind==="extractor"){
-     const audio=form.elements.include_audio;
-     if(yt)audio.value="false";
-     audio.disabled=yt;
+     $("source-note").hidden=!yt;
    }
  }
  form.elements.source.addEventListener("input",syncSource);syncSource();
@@ -49,7 +49,7 @@
    const drive=refMode.value==="drive",library=refMode.value==="library";
    $("reference-drive").hidden=!drive;$("reference-upload").hidden=drive||library;$("reference-details").hidden=drive||library;$("reference-library-control").hidden=!library;$("reference-library-summary").hidden=!library;
    form.elements.reference_link.disabled=!drive;
-   form.elements.reference_link.required=drive&&kind==="extractor"&&(form.elements.mode.value!=="manual"||form.elements.framing.value!=="whole");
+   form.elements.reference_link.required=drive&&kind==="extractor"&&form.elements.mode.value!=="manual";
  }
  if(refMode){refMode.onchange=syncReferences;syncReferences();$("reference-browse").onclick=()=>{if(!saving)fileInput.click();};}
  function drawReferences(){
@@ -81,13 +81,13 @@
    const f=new FormData(form), get=k=>f.get(k), num=k=>Number(get(k)), bool=k=>get(k)==="true", opt=k=>String(get(k)||"").trim()||null;
    const input={source:String(get("source")).trim(),source_kind:"auto",output_folder:opt("output_folder")};
    let settings={kind,reference_link:refMode?.value==="drive"?opt("reference_link"):null};
-   if(kind==="extractor")Object.assign(settings,{mode:get("mode"),threshold:num("threshold"),scan_quality:get("scan_quality"),gpu_clip_extraction:form.elements.gpu_clip_extraction.checked,cut_mode:get("cut_mode"),stitched:bool("stitched"),include_audio:form.elements.include_audio.disabled?false:bool("include_audio"),quality:num("quality"),max_short_side:num("max_short_side"),framing:get("framing"),ranges:get("mode")==="manual"?values("range-list").map(([a,b])=>({start_ms:Math.round(a*1000),end_ms:Math.round(b*1000)})):[],minimum_ms:$("strict-limits").checked?Math.round(num("minimum")*1000):null,maximum_ms:$("strict-limits").checked?Math.round(num("maximum")*1000):null});
+   if(kind==="extractor")Object.assign(settings,{mode:get("mode"),threshold:num("threshold"),scan_quality:get("scan_quality"),gpu_clip_extraction:false,cut_mode:"accurate",stitched:false,include_audio:$("source-note").hidden,quality:100,max_short_side:0,framing:"whole",ranges:get("mode")==="manual"?values("range-list").map(([a,b])=>({start_ms:Math.round(a*1000),end_ms:Math.round(b*1000)})):[],minimum_ms:null,maximum_ms:null});
    else Object.assign(settings,{sample_interval_ms:num("sample_interval_ms"),similarity_threshold:num("similarity_threshold"),dominant_face_ratio:num("dominant_face_ratio"),ignore_background_faces:form.elements.ignore_background_faces.checked,ignore_static_faces:form.elements.ignore_static_faces.checked,ignore_regions:values("region-list").map(([x,y,w,h])=>({x,y,w,h}))});
    return {input,settings};
  }
  form.addEventListener("submit",async e=>{
-   e.preventDefault();if(saving)return;
-   const p=payload();if(kind==="extractor"&&!p.settings.gpu_clip_extraction&&p.settings.framing!=="whole"){status.textContent="VPS extraction supports Whole picture only. Enable GPU for person framing.";return;}
+   e.preventDefault();if(saving||!defaultsReady)return;
+   syncSource();const p=payload();if(kind==="extractor"&&!p.settings.gpu_clip_extraction&&p.settings.framing!=="whole"){status.textContent="VPS extraction supports Whole picture only. Enable GPU for person framing.";return;}
    const files=refMode?.value==="upload"?[...refsSelected]:[];
    if(refMode?.value==="upload"&&kind==="extractor"&&(p.settings.mode==="reference"||p.settings.framing!=="whole")&&!files.length){status.textContent="Select reference images.";return;}
    const library=refMode?.value==="library",chosen=library?selectedIdentity:null;
@@ -415,5 +415,9 @@
  $("queue-pause").onclick=()=>queueCommand("pause");$("queue-resume").onclick=()=>queueCommand("resume");
  if(kind==="extractor")$("output-identity-filter").onchange=()=>{selected=null;++seq;$("output-list").replaceChildren();$("output-controls").hidden=true;$("output-preview").pause();$("output-preview").hidden=true;$("result-request").value="";refresh();};
  setView("new");
+ if(kind==="extractor")api("/extractor-defaults").then(cfg=>{
+   for(const k of ["output_folder","reference_mode","mode","threshold","scan_quality"])form.elements[k].value=cfg[k]??"";
+   form.elements.mode.onchange();syncReferences();defaultsReady=true;$("save-request").disabled=false;
+ }).catch(err=>{status.textContent="Cannot load extractor defaults: "+err.message+". Reload to retry.";});
  refresh();const timer=setInterval(refresh,10000);window.addEventListener("pagehide",()=>clearInterval(timer),{once:true});
 })();
