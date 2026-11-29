@@ -1,0 +1,1313 @@
+PERSON ANALYZER — archived source snapshot, 2026-11-29
+Original complete repository revision: 21cab6760c34faf240390a2efb5f59259bc72b7d
+This is a non-executable reference archive. Shared extractor and GPU compatibility code remains active; do not restore individual files over newer releases without review. Existing user data is not included or deleted. For a complete historical implementation, use the original revision.
+
+===== ClipCutterWeb/app/main.py | blob 46021f0745e7d9d33676626847390a4ace0f63ef =====
+"""Independent ClipCutter Web foundation."""
+from pathlib import Path
+from fastapi import Depends, FastAPI, Request
+from fastapi.responses import RedirectResponse
+from fastapi.staticfiles import StaticFiles
+from fastapi.templating import Jinja2Templates
+from app.auth import Principal, current_principal, admin_principal
+from app.config import load_settings
+from app.modules.admin.security import COOKIE, SESSION_COOKIE_MAX_AGE
+from app.modules.admin.routes import router as admin_router
+from app.modules.dashboard.routes import router as dashboard_router
+from app.modules.studio.routes import router as studio_router
+from app.modules.studio.gpu import router as gpu_router
+
+ROOT = Path(__file__).parent
+templates = Jinja2Templates(directory=str(ROOT / "templates"))
+
+def create_app():
+    app = FastAPI(title="ClipCutter Web", version="0.1.0", docs_url=None, redoc_url=None, openapi_url=None)
+    app.state.settings = load_settings()
+    app.state.identity_resolver = None
+    app.mount("/static", StaticFiles(directory=str(ROOT / "static")), name="static")
+    app.include_router(admin_router)
+    app.include_router(dashboard_router)
+    app.include_router(studio_router)
+    app.include_router(gpu_router)
+
+    @app.middleware("http")
+    async def renew_cookie(request: Request, call_next):
+        response = await call_next(request)
+        token = getattr(request.state, "clipcutter_authenticated_token", None)
+        if token and response.status_code < 400 and not any(
+            v.startswith(COOKIE + "=") for v in response.headers.getlist("set-cookie")
+        ):
+            response.set_cookie(COOKIE, token, max_age=SESSION_COOKIE_MAX_AGE,
+                                secure=True, httponly=True, samesite="lax", path="/")
+        if not request.url.path.startswith(("/static/", "/dashboard/assets/")):
+            response.headers["Cache-Control"] = "private, no-store"
+        return response
+
+    @app.get("/healthz")
+    async def health():
+        return {"ok": True, "service": "clipcutter-web"}
+
+    @app.get("/")
+    async def home(_: Principal = Depends(current_principal)):
+        return RedirectResponse("/dashboard", status_code=303)
+
+    @app.get("/api/v1/session")
+    async def session(principal: Principal = Depends(current_principal)):
+        return {"username": principal.username, "is_admin": principal.is_admin,
+                "clipcutter_granted": True}
+
+    def studio(request, principal, key, title, description):
+        return templates.TemplateResponse(request=request, name="page.html", context={
+            "principal": principal, "page": {"area": "studio", "key": key, "title": title,
+                                             "description": description}})
+
+    @app.get("/studio/extractor")
+    async def extractor(request: Request, principal: Principal = Depends(current_principal)):
+        return studio(request, principal, "extractor", "Clip Extractor", "Extract clips from source videos.")
+
+    @app.get("/studio/analyzer")
+    async def analyzer(request: Request, principal: Principal = Depends(current_principal)):
+        return studio(request, principal, "analyzer", "Person Analyzer", "Analyze and group people in source videos.")
+
+    @app.get("/studio/gpu-config")
+    async def gpu_config(request: Request, principal: Principal = Depends(admin_principal)):
+        return studio(request, principal, "gpu", "GPU Config", "Configure the dedicated ClipCutter GPU worker.")
+
+    return app
+
+app = create_app()
+
+
+===== ClipCutterWeb/app/templates/page.html | blob 04107f6cd18b46b231cf0845d1c9b9683ce80b26 =====
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light"><title>{{ page.title }} · ClipCutter Web</title>
+<link rel="stylesheet" href="{{ url_for('static', path='/app.css') }}?v=20261119-three-tab-1"></head>
+<body>
+<a class="skip" href="#content">Skip to content</a>
+<header class="mobile-bar"><button id="nav-toggle" type="button" aria-label="Open navigation" aria-expanded="false" aria-controls="sidebar">☰</button><strong>ClipCutter Web</strong></header>
+<div id="nav-backdrop" class="nav-backdrop" aria-hidden="true"></div>
+<div class="layout"><nav id="sidebar" class="sidebar" aria-label="Main navigation">
+<a class="brand" href="/dashboard" aria-label="ClipCutter Web dashboard"><span class="brand-mark" aria-hidden="true">C</span><span>ClipCutter <b>Web</b></span></a>
+<div class="nav-group"><a class="nav-top {% if page.area == 'dashboard' %}current{% endif %}" href="/dashboard">Dashboard</a></div>
+<div class="nav-group"><a class="nav-top {% if page.area == 'studio' %}current{% endif %}" href="/studio/extractor" {% if page.area == 'studio' %}aria-current="page"{% endif %}>ClipCutter Studio</a></div>
+<div class="nav-group"><a class="nav-top {% if page.area == 'admin' %}current{% endif %}" href="/admin">Admin {% if not principal.is_admin %}<span class="lock">Restricted</span>{% endif %}</a></div>
+<div class="identity"><span>Signed in as</span><strong>{{ principal.username }}</strong><button id="nav-logout" class="sign-out" type="button">Sign out</button><span id="nav-logout-feedback" class="logout-feedback" role="status" hidden></span></div>
+</nav><main id="content" class="content" tabindex="-1">
+<h1 class="visually-hidden">ClipCutter Studio</h1>
+<nav class="studio-tabs" aria-label="ClipCutter Studio modules">
+  <a href="/studio/extractor" {% if page.key == 'extractor' %}class="active" aria-current="page"{% endif %}>Clip Extractor</a>
+  <a href="/studio/analyzer" {% if page.key == 'analyzer' %}class="active" aria-current="page"{% endif %}>Person Analyzer</a>
+  {% if principal.is_admin %}<a href="/studio/gpu-config" {% if page.key == 'gpu' %}class="active" aria-current="page"{% endif %}>GPU Config</a>{% endif %}
+</nav>
+{% if page.key == "gpu" %}{% include "gpu.html" %}{% else %}{% include "studio.html" %}{% endif %}
+</main></div>
+<script defer src="{{ url_for('static', path='/app.js') }}?v=20261119-three-tab-1"></script>
+</body></html>
+
+
+===== ClipCutterWeb/app/templates/studio.html | blob daa5c5b3d42603f94b279f63824f20d1b972ab6b =====
+<link rel="stylesheet" href="/static/studio.css?v=20261127-dominant-analyzer-1">
+<div id="studio" data-kind="{{ page.key }}">
+<nav class="studio-subtabs" aria-label="{{ page.title }} sections">
+<button type="button" data-view="new" aria-pressed="true" aria-controls="studio-new">{{ 'New Request' if page.key == 'extractor' else 'New Analysis' }}</button>
+<button type="button" data-view="queue" aria-pressed="false" aria-controls="studio-queue">Queue</button>
+<button type="button" data-view="results" aria-pressed="false" aria-controls="studio-results">{{ 'Outputs' if page.key == 'extractor' else 'Results' }}</button>
+</nav>
+<p id="studio-status" role="status" aria-live="polite" class="studio-feedback"></p>
+<section class="content-card studio-card" id="studio-new" data-panel="new">
+<h2>{{ 'New Request' if page.key == 'extractor' else 'New Analysis' }}</h2>
+<form id="studio-form">
+<div class="studio-grid {% if page.key == 'extractor' %}studio-input-row{% endif %}">
+<label>Source link (Drive / YouTube) <input name="source" type="url" required maxlength="2048" placeholder="Paste video or Drive URL" autocomplete="off"></label>
+<label>Output Drive folder (optional) <input name="output_folder" type="url" maxlength="2048" placeholder="Paste folder URL" autocomplete="off"></label>
+{% if page.key == 'extractor' %}
+<label>Reference source <select name="reference_mode"><option value="library">Identity Library</option><option value="upload">Upload from PC</option><option value="drive">Google Drive</option></select></label>
+<div class="studio-reference-control">
+<label id="reference-drive" hidden>Reference images <input name="reference_link" type="url" maxlength="2048" placeholder="Paste image or folder URL" autocomplete="off" disabled></label>
+<div id="reference-library-control"><label for="reference-library-open">Reference identity</label><button type="button" class="studio-secondary studio-file-button" id="reference-library-open"><span id="reference-identity-label">Choose identity</span><span aria-hidden="true">+</span></button></div>
+<div id="reference-upload" hidden>
+<label for="reference-files">Reference images</label>
+<input id="reference-files" class="studio-file-input" type="file" multiple accept=".jpg,.jpeg,.png,.webp" aria-describedby="reference-limits">
+<button type="button" class="studio-secondary studio-file-button" id="reference-browse" aria-describedby="reference-limits"><span id="reference-count">Choose images</span><span aria-hidden="true">+</span></button>
+</div>
+</div>
+{% endif %}
+</div>
+{% if page.key == 'extractor' %}
+<div id="reference-library-summary" class="studio-note" aria-live="polite"></div>
+<div id="reference-details"><small id="reference-limits">JPG, PNG, WEBP · Up to 12 images · 10 MiB each · 120 MiB total</small><div id="reference-preview" aria-live="polite"></div></div>
+{% endif %}
+{% if page.key == 'extractor' %}
+<h3>Scan settings</h3>
+<div class="studio-grid">
+<label>Method <select name="mode"><option value="reference">Reference-based appearance scan</option><option value="manual">Manual A/B ranges</option></select></label>
+<label>Match threshold <input name="threshold" type="number" min="0" max="1" step=".01" value=".40" required></label>
+<label>Scan quality <select name="scan_quality"><option>rapid</option><option selected>balanced</option><option>thorough</option></select></label>
+</div>
+<h3>Encoding settings</h3>
+<div class="studio-grid">
+<label class="studio-check"><input type="checkbox" name="gpu_clip_extraction" checked> GPU Clip Extraction</label>
+<label>Cut mode <select name="cut_mode"><option value="accurate">Exact cut</option><option value="copy">Keyframe stream copy</option></select></label>
+<label>Output <select name="stitched"><option value="false">Separate clips</option><option value="true">Stitched video</option></select></label>
+<label>Audio <select name="include_audio"><option value="true">Include</option><option value="false">Remove</option></select></label>
+<label>Quality (%) <input name="quality" type="number" min="50" max="100" value="100" required></label>
+<label>Size limit <select name="max_short_side"><option value="0">Original</option><option>720</option><option>1080</option><option>1440</option></select></label>
+<label>Framing <select name="framing"><option value="whole">Whole picture</option><option value="dynamic">Follow person</option><option value="landscape">Landscape only</option><option value="portrait">Portrait only</option><option value="square">Square only</option></select></label>
+<label class="studio-check"><input id="strict-limits" type="checkbox"> Strict duration limits</label>
+<label>Minimum seconds <input name="minimum" type="number" min=".1" max="600" step=".001" value="2.5" disabled></label>
+<label>Maximum seconds <input name="maximum" type="number" min=".1" max="600" step=".001" value="4" disabled></label>
+</div>
+<div id="manual-ranges" hidden><h3>Manual clip ranges (seconds)</h3><div id="range-list"></div><button type="button" id="add-range" class="studio-secondary">Add range</button></div>
+{% else %}
+<details class="studio-advanced"><summary>Advanced settings</summary>
+<div class="studio-grid">
+<label>Sample interval (ms) <input name="sample_interval_ms" type="number" min="250" max="10000" value="1000" required></label>
+<label>Similarity threshold <input name="similarity_threshold" type="number" min="0" max="1" step=".01" value=".50" required></label>
+<label>Dominant face area ratio <input name="dominant_face_ratio" type="number" min="1.1" max="20" step=".1" value="2.5" required></label>
+<label class="studio-check"><input name="ignore_background_faces" type="checkbox"> Ignore background faces (optional)</label>
+<label class="studio-check"><input name="ignore_static_faces" type="checkbox"> Ignore static faces / logos (optional)</label>
+</div>
+<h3>Ignore regions (normalized 0–1, x / y / width / height)</h3><div id="region-list"></div><button type="button" id="add-region" class="studio-secondary">Add region</button></details>
+{% endif %}
+<div class="studio-actions"><button type="submit" id="save-request">{{ "Save Request" if page.key == "extractor" else "Save Analysis" }}</button></div>
+</form>
+{% if page.key == "extractor" %}
+<dialog id="identity-dialog" class="studio-identity-dialog" aria-labelledby="identity-title">
+<div class="studio-heading"><h2 id="identity-title">Reference Identity Library</h2><button type="button" id="identity-close" class="studio-secondary">Close</button></div>
+<div class="studio-actions"><input id="identity-new-name" maxlength="100" placeholder="Identity name" aria-label="New identity name"><button type="button" id="identity-add">Add Identity</button><input id="identity-search" placeholder="Search identities" aria-label="Search identities"><button type="button" id="identity-refresh" class="studio-secondary">Refresh</button></div>
+<p id="identity-status" role="status" aria-live="polite"></p><div id="identity-grid"></div>
+<div id="identity-editor" hidden><div class="studio-heading"><h3 id="identity-selected-name"></h3><button type="button" id="identity-use">Use Identity</button></div>
+<div class="studio-actions"><input id="identity-rename-name" maxlength="100" aria-label="Identity name"><button type="button" id="identity-rename" class="studio-secondary">Rename Identity</button><button type="button" id="identity-delete" class="studio-danger">Delete Identity</button></div>
+<div class="studio-actions"><label class="studio-secondary studio-library-file">Upload Images<input id="identity-files" type="file" multiple accept=".jpg,.jpeg,.png,.webp"></label><input id="identity-drive-link" type="url" placeholder="Drive image / folder URL" aria-label="Drive reference link"><button type="button" id="identity-import" class="studio-secondary">Import Drive</button><button type="button" id="identity-cancel-upload" class="studio-secondary" hidden>Cancel uploads</button></div>
+<div id="identity-upload-progress" role="status" aria-live="polite"></div>
+<div class="studio-actions"><button type="button" id="identity-select-all" class="studio-secondary">Select All</button><button type="button" id="identity-deselect-all" class="studio-secondary">Deselect All</button><button type="button" id="identity-delete-selected" class="studio-danger">Delete Selected</button></div><div id="identity-images" class="studio-image-grid"></div>
+</div></dialog>
+{% endif %}
+</section>
+<section class="content-card studio-card" id="studio-queue" data-panel="queue" hidden>
+<div class="studio-heading"><h2>Request queue</h2><div class="studio-actions"><span id="queue-status" role="status" class="studio-status-chip">Checking…</span><button id="queue-pause" class="studio-secondary" type="button" disabled>Pause Queue</button><button id="queue-resume" type="button" disabled>Resume Queue</button></div></div>
+
+ <div class="studio-table-wrap"><table class="studio-table"><thead><tr><th>Request</th><th>State</th><th>Progress</th><th>Message</th><th>Actions</th></tr></thead><tbody id="request-rows"></tbody></table></div>
+</section>
+<section class="content-card studio-card" id="batch-panel" data-panel="queue" data-extra hidden><h2>Batch videos</h2><div id="batch-members"></div></section>
+<section class="content-card studio-card" id="review-panel" data-panel="results" data-extra hidden>
+<h2>Review scan ranges</h2><p id="review-status" role="status"></p>
+{% if page.key == 'extractor' %}<div class="studio-review-preview">
+<video id="review-video" controls preload="none" playsinline hidden></video>
+<p id="review-preview-note" class="studio-note" role="status"></p>
+<div id="review-timeline" class="studio-timeline" aria-label="Detected ranges on source timeline"></div>
+<label for="review-seek">Source position <span id="review-position">0.00 s</span></label>
+<input type="range" id="review-seek" min="0" max="1" value="0" step=".01" disabled>
+</div>{% endif %}<div id="review-ranges"></div>
+<div class="studio-actions"><button type="button" id="review-add" class="studio-secondary">Add range</button><button type="button" id="review-approve" disabled>Approve export</button></div>
+</section>
+<section class="content-card studio-card" id="studio-results" data-panel="results" hidden>
+<h2>{{ "Verified outputs" if page.key == "extractor" else "Analysis results" }}</h2>{% if page.key == "extractor" %}<label>Identity filter <select id="output-identity-filter"><option value="">All identities</option></select></label>{% endif %}<label>Completed request <select id="result-request"><option value="">Select a request</option></select></label><div id="person-results"></div><p id="output-status" role="status">Select Outputs on a request to inspect its available files.</p>
+{% if page.key == "extractor" %}<div id="output-controls" class="studio-actions" hidden><label>Output view <select id="output-view"><option value="list">List</option><option value="grid">Thumbnail grid</option></select></label><button type="button" id="output-select-all" class="studio-secondary">Select All</button><button type="button" id="output-deselect-all" class="studio-secondary">Deselect All</button><button type="button" id="output-delete-selected" class="studio-danger">Delete Selected</button><span class="studio-note">Rename/delete here affects the local library only; delivered Drive files are unchanged.</span><button type="button" id="output-zip" class="studio-secondary">Download Selected ZIP</button></div>{% endif %}<div id="output-list"></div><video id="output-preview" controls preload="metadata" hidden></video>
+</section>
+</div><script defer src="/static/studio.js?v=20261127-person-extract-1"></script>
+
+
+===== ClipCutterWeb/app/static/studio.js | blob 06c12c4fe52cf2ae7102f9df835025329fc7504b =====
+(() => {
+ const $=id=>document.getElementById(id), root=$("studio"), form=$("studio-form"), kind=root.dataset.kind;
+ let csrf=null, key=null, lastPayload=null, saving=false, refreshing=false, selected=null, seq=0, refsSelected=[], previewUrls=[];
+ const status=$("studio-status");
+ const extras=new Set();
+ form.addEventListener("invalid",e=>{const section=e.target.closest("details");if(section)section.open=true;},true);
+ function setView(view){
+   root.querySelectorAll("[data-view]").forEach(b=>b.setAttribute("aria-pressed",String(b.dataset.view===view)));
+   root.querySelectorAll("[data-panel]").forEach(p=>p.hidden=p.dataset.panel!==view||(p.hasAttribute("data-extra")&&!extras.has(p.id)));
+   if(view!=="results"){$("output-preview").pause();$("review-video")?.pause();}
+ }
+ root.querySelectorAll("[data-view]").forEach(b=>b.onclick=()=>setView(b.dataset.view));
+ $("result-request").onchange=()=>{const id=$("result-request").value;if(id)showOutputs(id);else{selected=null;++seq;if(kind==="extractor")$("output-controls").hidden=true;$("person-results").replaceChildren();$("output-list").replaceChildren();const video=$("output-preview");video.pause();video.removeAttribute("src");video.load();video.hidden=true;$("output-status").textContent="Select a request.";}};
+ const put=(tag,text)=>{const e=document.createElement(tag);e.textContent=text;return e;};
+ async function api(path,method="GET",body){
+   const headers={Accept:"application/json"};
+   if(method!=="GET"){
+     if(!csrf){const r=await fetch("/api/v1/auth/csrf",{cache:"no-store"});if(!r.ok)throw Error("Session unavailable");csrf=(await r.json()).csrf_token;}
+     headers["X-CSRF-Token"]=csrf;headers["Content-Type"]="application/json";
+   }
+   const r=await fetch("/api/v1/studio"+path,{method,headers,credentials:"same-origin",cache:"no-store",body:body===undefined?undefined:JSON.stringify(body)});
+   if(!r.ok){if(r.status===401||r.status===403)csrf=null;const b=await r.json().catch(()=>({}));throw Error(Array.isArray(b.detail)?b.detail.map(x=>x.msg).join("; "):b.detail||"Request failed ("+r.status+")");}
+   return r.json();
+ }
+ function fields(parent,labels,defaults,max){
+   if(parent.children.length>=max)return;
+   const row=document.createElement("div");row.className="studio-fields";
+   labels.forEach((text,i)=>{const label=put("label",text),input=document.createElement("input");input.type="number";input.min="0";input.step=".001";input.required=true;input.value=defaults[i];label.append(input);row.append(label);});
+   const remove=put("button","Remove");remove.type="button";remove.className="studio-secondary";remove.onclick=()=>row.remove();row.append(remove);parent.append(row);
+ }
+ const values=id=>Array.from($(id).children).map(r=>Array.from(r.querySelectorAll("input")).map(i=>Number(i.value)));
+ if(kind==="extractor"){
+   const mode=form.elements.mode, refs=form.elements.reference_link, strict=$("strict-limits");
+   const sync=()=>{const manual=mode.value==="manual";$("manual-ranges").hidden=!manual;refs.required=form.elements.reference_mode.value==="drive"&&(!manual||form.elements.framing.value!=="whole");$("range-list").querySelectorAll("input").forEach(i=>i.disabled=!manual);form.elements.minimum.disabled=form.elements.maximum.disabled=!strict.checked;};
+   $("add-range").onclick=()=>fields($("range-list"),["Start (s)","End (s)"],[0,2],1000);
+   $("add-range").click();mode.onchange=sync;form.elements.framing.onchange=sync;strict.onchange=sync;sync();
+ }else $("add-region").onclick=()=>fields($("region-list"),["X","Y","Width","Height"],[0,0,.25,.25],32);
+ function syncSource(){
+   let yt=false;try{yt=["www.youtube.com","youtube.com","m.youtube.com","youtu.be"].includes(new URL(form.elements.source.value.trim()).hostname);}catch{}
+   if(kind==="extractor"){
+     const audio=form.elements.include_audio;
+     if(yt)audio.value="false";
+     audio.disabled=yt;
+   }
+ }
+ form.elements.source.addEventListener("input",syncSource);syncSource();
+ const refMode=form.elements.reference_mode, fileInput=$("reference-files");
+ function syncReferences(){
+   const drive=refMode.value==="drive",library=refMode.value==="library";
+   $("reference-drive").hidden=!drive;$("reference-upload").hidden=drive||library;$("reference-details").hidden=drive||library;$("reference-library-control").hidden=!library;$("reference-library-summary").hidden=!library;
+   form.elements.reference_link.disabled=!drive;
+   form.elements.reference_link.required=drive&&kind==="extractor"&&(form.elements.mode.value!=="manual"||form.elements.framing.value!=="whole");
+ }
+ if(refMode){refMode.onchange=syncReferences;syncReferences();$("reference-browse").onclick=()=>{if(!saving)fileInput.click();};}
+ function drawReferences(){
+   if(!fileInput)return;
+   $("reference-count").textContent=refsSelected.length?refsSelected.length+" image"+(refsSelected.length===1?"":"s")+" selected":"Choose images";
+   previewUrls.forEach(URL.revokeObjectURL);previewUrls=[];$("reference-preview").replaceChildren();
+   refsSelected.forEach((file,i)=>{
+     const row=put("div","");const img=document.createElement("img");img.width=44;img.height=44;img.style.objectFit="cover";
+     img.src=URL.createObjectURL(file);previewUrls.push(img.src);
+     row.append(img,put("span",file.name),button("Remove",()=>{if(saving)return;refsSelected.splice(i,1);drawReferences();}));$("reference-preview").append(row);
+   });
+ }
+ if(fileInput)fileInput.onchange=()=>{
+   const files=[...refsSelected,...fileInput.files];fileInput.value="";
+   if(files.length>12||files.some(f=>!f.size||f.size>10*1024**2||!/\.(jpe?g|png|webp)$/i.test(f.name))||files.reduce((n,f)=>n+f.size,0)>120*1024**2){status.textContent="Choose up to 12 JPG, PNG or WEBP images, 10 MiB each, 120 MiB total.";return;}
+   refsSelected=files;drawReferences();status.textContent="";
+ };
+ async function uploadRequest(p,files){
+   if(!csrf){const r=await fetch("/api/v1/auth/csrf",{cache:"no-store"});if(!r.ok)throw Error("Session unavailable");csrf=(await r.json()).csrf_token;}
+   const body=new FormData();body.append("payload",JSON.stringify(p));files.forEach(f=>body.append("images",f));
+   return new Promise((resolve,reject)=>{
+     const xhr=new XMLHttpRequest();xhr.open("POST","/api/v1/studio/requests/upload");xhr.setRequestHeader("X-CSRF-Token",csrf);xhr.setRequestHeader("Accept","application/json");
+     xhr.upload.onprogress=e=>{if(e.lengthComputable)status.textContent="Uploading references: "+Math.round(e.loaded/e.total*100)+"%";};
+     xhr.onload=()=>{let data;try{data=JSON.parse(xhr.responseText);}catch{data={};}if(xhr.status===201)resolve(data);else{if([401,403].includes(xhr.status))csrf=null;reject(Error(typeof data.detail==="string"?data.detail:"Upload failed ("+xhr.status+")"));}};
+     xhr.onerror=()=>reject(Error("Reference upload interrupted"));xhr.send(body);
+   });
+ }
+ function payload(){
+   const f=new FormData(form), get=k=>f.get(k), num=k=>Number(get(k)), bool=k=>get(k)==="true", opt=k=>String(get(k)||"").trim()||null;
+   const input={source:String(get("source")).trim(),source_kind:"auto",output_folder:opt("output_folder")};
+   let settings={kind,reference_link:refMode?.value==="drive"?opt("reference_link"):null};
+   if(kind==="extractor")Object.assign(settings,{mode:get("mode"),threshold:num("threshold"),scan_quality:get("scan_quality"),gpu_clip_extraction:form.elements.gpu_clip_extraction.checked,cut_mode:get("cut_mode"),stitched:bool("stitched"),include_audio:form.elements.include_audio.disabled?false:bool("include_audio"),quality:num("quality"),max_short_side:num("max_short_side"),framing:get("framing"),ranges:get("mode")==="manual"?values("range-list").map(([a,b])=>({start_ms:Math.round(a*1000),end_ms:Math.round(b*1000)})):[],minimum_ms:$("strict-limits").checked?Math.round(num("minimum")*1000):null,maximum_ms:$("strict-limits").checked?Math.round(num("maximum")*1000):null});
+   else Object.assign(settings,{sample_interval_ms:num("sample_interval_ms"),similarity_threshold:num("similarity_threshold"),dominant_face_ratio:num("dominant_face_ratio"),ignore_background_faces:form.elements.ignore_background_faces.checked,ignore_static_faces:form.elements.ignore_static_faces.checked,ignore_regions:values("region-list").map(([x,y,w,h])=>({x,y,w,h}))});
+   return {input,settings};
+ }
+ form.addEventListener("submit",async e=>{
+   e.preventDefault();if(saving)return;
+   const p=payload();if(kind==="extractor"&&!p.settings.gpu_clip_extraction&&p.settings.framing!=="whole"){status.textContent="VPS extraction supports Whole picture only. Enable GPU for person framing.";return;}
+   const files=refMode?.value==="upload"?[...refsSelected]:[];
+   if(refMode?.value==="upload"&&kind==="extractor"&&(p.settings.mode==="reference"||p.settings.framing!=="whole")&&!files.length){status.textContent="Select reference images.";return;}
+   const library=refMode?.value==="library",chosen=library?selectedIdentity:null;
+   if(library&&!chosen&&(p.settings.mode==="reference"||p.settings.framing!=="whole")){status.textContent="Choose a reference identity.";return;}
+   const fingerprint=JSON.stringify([p,chosen,files.map(f=>[f.name,f.size,f.lastModified])]);
+   if(lastPayload!==fingerprint||!key){key=crypto.randomUUID().replaceAll("-","");lastPayload=fingerprint;}
+   saving=true;$("save-request").disabled=true;status.textContent="Saving request…";
+   try{const r=chosen?await api("/identity-requests","POST",{identity_id:chosen.id,request:{...p,request_id:key}}):files.length?await uploadRequest({...p,request_id:key},files):await api("/requests","POST",{...p,request_id:key});status.textContent="Saved "+r.id.slice(0,8)+" — "+r.message;key=null;refsSelected=[];drawReferences();setView("queue");await refresh();}
+   catch(err){status.textContent=err.message;}finally{saving=false;$("save-request").disabled=false;}
+ });
+ let selectedIdentity=null,libraryItems=[],editingIdentity=null,libraryBusy=false,activeUpload=null,cancelUpload=false;
+ function button(label,fn){const b=put("button",label);b.type="button";b.className="studio-secondary";b.onclick=fn;return b;}
+
+ if(kind==="extractor"){
+   const dialog=$("identity-dialog"),note=$("identity-status"),grid=$("identity-grid"),images=$("identity-images");
+   const value=id=>$(id).value.trim(),selection=()=>[...images.querySelectorAll("input[data-image]:checked")].map(x=>x.value);
+   const setNote=x=>note.textContent=x;
+   async function loadLibrary(){
+     libraryItems=(await api("/identities")).identities;
+     if(selectedIdentity){const next=libraryItems.find(x=>x.id===selectedIdentity.id);if(next){selectedIdentity=next;applyChoice(next);}else{selectedIdentity=null;$("reference-identity-label").textContent="Choose identity";$("reference-library-summary").textContent="";}}
+     if(editingIdentity&&!libraryItems.some(x=>x.id===editingIdentity))editingIdentity=null;
+     drawLibrary();
+   }
+   function applyChoice(item){
+     selectedIdentity=item;$("reference-identity-label").textContent=item.name;
+     $("reference-library-summary").textContent=item.images.length+" reference images · "+item.slug+"_###.mp4 naming";
+   }
+   function drawLibrary(){
+     const q=value("identity-search").toLowerCase();grid.replaceChildren();
+     for(const item of libraryItems.filter(x=>x.name.toLowerCase().includes(q))){
+       const b=button(item.name+" · "+item.images.length+" images",()=>{editingIdentity=item.id;drawLibrary();});
+       b.setAttribute("aria-pressed",String(item.id===editingIdentity));grid.append(b);
+     }
+     const item=libraryItems.find(x=>x.id===editingIdentity);$("identity-editor").hidden=!item;if(!item)return;
+     $("identity-selected-name").textContent=item.name+" · "+item.images.length+" / 12 images";
+     $("identity-rename-name").value=item.name;$("identity-use").disabled=!item.images.length||libraryBusy;images.replaceChildren();
+     for(const image of item.images){
+       const tile=put("div","");tile.className="studio-image-tile";
+       const pic=document.createElement("img");pic.src="/api/v1/studio/identities/"+item.id+"/images/"+image.id;pic.alt=image.name;pic.loading="lazy";
+       const choice=document.createElement("input");choice.type="checkbox";choice.dataset.image="";choice.value=image.id;choice.setAttribute("aria-label","Select "+image.name);
+       const name=document.createElement("input");name.value=image.name;name.maxLength=100;name.setAttribute("aria-label","Image name");
+       const replacement=document.createElement("input");replacement.type="file";replacement.accept=".jpg,.jpeg,.png,.webp";replacement.hidden=true;
+       replacement.onchange=()=>{if(replacement.files.length)uploadFiles([replacement.files[0]],image.id);};
+       const tools=put("div","");tools.className="studio-actions";
+       tools.append(choice,button("Rename",()=>act(async()=>api("/identities/"+item.id+"/images/"+image.id,"PATCH",{name:name.value}))),button("Replace",()=>replacement.click()),button("Delete",()=>act(async()=>api("/identities/"+item.id+"/images/delete","POST",{ids:[image.id]}))));
+       tile.append(pic,name,tools,replacement);images.append(tile);
+     }
+   }
+   async function act(fn){if(libraryBusy)return;libraryBusy=true;setNote("Working…");try{await fn();await loadLibrary();setNote("Saved.");}catch(e){setNote(e.message);}finally{libraryBusy=false;const item=libraryItems.find(x=>x.id===editingIdentity);$("identity-use").disabled=!item?.images.length;}}
+   async function multipart(payload,files,onprogress){
+     if(!csrf){const r=await fetch("/api/v1/auth/csrf",{cache:"no-store"});if(!r.ok)throw Error("Session unavailable");csrf=(await r.json()).csrf_token;}
+     const data=new FormData();data.append("payload",JSON.stringify(payload));files.forEach(f=>data.append("images",f));
+     return new Promise((resolve,reject)=>{
+       const xhr=new XMLHttpRequest();activeUpload=xhr;xhr.open("POST","/api/v1/studio/requests/upload");xhr.setRequestHeader("X-CSRF-Token",csrf);
+       xhr.upload.onprogress=e=>{if(e.lengthComputable)onprogress(Math.round(e.loaded/e.total*100));};
+       xhr.onload=()=>{let d;try{d=JSON.parse(xhr.responseText);}catch{d={};}if(xhr.status===201)resolve(d);else{if([401,403].includes(xhr.status))csrf=null;reject(Error(typeof d.detail==="string"?d.detail:"Upload failed ("+xhr.status+")"));}};
+       xhr.onerror=()=>reject(Error("Upload interrupted; refresh library"));xhr.onabort=()=>reject(Error("Upload cancelled; refresh library"));xhr.send(data);
+     }).finally(()=>{activeUpload=null;});
+   }
+   async function uploadFiles(files,replaceId=null){
+     if(libraryBusy||!editingIdentity||!files.length)return;
+     const id=editingIdentity, item=libraryItems.find(x=>x.id===id);
+     if(files.length+item.images.length-(replaceId?1:0)>12||files.some(f=>!f.size||f.size>10*1024**2||!/\.(jpe?g|png|webp)$/i.test(f.name))){setNote("Up to 12 images, 10 MiB each.");return;}
+     libraryBusy=true;cancelUpload=false;$("identity-use").disabled=true;$("identity-cancel-upload").hidden=false;const progress=$("identity-upload-progress");progress.replaceChildren();
+     let done=0,failed=0;
+     try{
+       for(const file of files){
+         if(cancelUpload)break;
+         const row=put("div",file.name+" — Waiting");progress.append(row);
+         try{await multipart({library_action:"upload",identity_id:id,replace_id:replaceId},[file],pct=>row.textContent=file.name+" — "+pct+"%");row.textContent=file.name+" — Saved";done++;}
+         catch(e){row.textContent=file.name+" — "+e.message;failed++;}
+       }
+       await loadLibrary();setNote(done+" saved · "+failed+" failed"+(cancelUpload?" · Remaining cancelled":""));
+     }catch(e){setNote(e.message);}finally{libraryBusy=false;$("identity-cancel-upload").hidden=true;$("identity-files").value="";$("identity-use").disabled=!(libraryItems.find(x=>x.id===editingIdentity)?.images.length);}
+   }
+   $("reference-library-open").onclick=async()=>{if(saving)return;dialog.showModal();try{await loadLibrary();if(selectedIdentity){editingIdentity=selectedIdentity.id;drawLibrary();}}catch(e){setNote(e.message);}};
+   $("identity-close").onclick=()=>dialog.close();
+   $("identity-search").oninput=drawLibrary;
+   $("identity-refresh").onclick=()=>act(async()=>{});
+   $("identity-add").onclick=()=>act(async()=>{const result=await api("/identities","POST",{name:value("identity-new-name")});editingIdentity=result.id;$("identity-new-name").value="";});
+   $("identity-rename").onclick=()=>act(async()=>api("/identities/"+editingIdentity,"PATCH",{name:value("identity-rename-name")}));
+   $("identity-delete").onclick=()=>act(async()=>{await api("/identities/"+editingIdentity,"DELETE");editingIdentity=null;});
+   $("identity-files").onchange=()=>uploadFiles([...$("identity-files").files]);
+   $("identity-cancel-upload").onclick=()=>{cancelUpload=true;activeUpload?.abort();};
+   $("identity-import").onclick=()=>act(async()=>{setNote("Importing and verifying Drive images…");await multipart({library_action:"import",identity_id:editingIdentity,link:value("identity-drive-link")},[],()=>{});$("identity-drive-link").value="";});
+   $("identity-select-all").onclick=()=>images.querySelectorAll("input[data-image]").forEach(x=>x.checked=true);
+   $("identity-deselect-all").onclick=()=>images.querySelectorAll("input[data-image]").forEach(x=>x.checked=false);
+   $("identity-delete-selected").onclick=()=>act(async()=>{const ids=selection();if(!ids.length)throw Error("Select images first");await api("/identities/"+editingIdentity+"/images/delete","POST",{ids});});
+   $("identity-use").onclick=()=>{const item=libraryItems.find(x=>x.id===editingIdentity);if(libraryBusy||!item?.images.length)return;applyChoice(item);dialog.close();};
+ }
+ function outputSelection(){return [...$("output-list").querySelectorAll("input[data-output]:checked")].map(x=>x.value);}
+ async function manageOutput(job,data){
+   const note=$("output-status");try{await api("/requests/"+job+"/outputs/manage","POST",data);await showOutputs(job);}catch(e){note.textContent=e.message;}
+ }
+ async function downloadZip(job){
+   const ids=outputSelection(),note=$("output-status");if(!ids.length){note.textContent="Select clips first.";return;}
+   try{
+     if(!csrf){const r=await fetch("/api/v1/auth/csrf",{cache:"no-store"});if(!r.ok)throw Error("Session unavailable");csrf=(await r.json()).csrf_token;}
+     note.textContent="Preparing ZIP…";$("output-zip").disabled=true;
+     const r=await fetch("/api/v1/studio/requests/"+job+"/outputs/zip",{method:"POST",headers:{"X-CSRF-Token":csrf,"Content-Type":"application/json"},body:JSON.stringify({ids}),credentials:"same-origin"});
+     if(!r.ok){const d=await r.json().catch(()=>({}));throw Error(d.detail||"ZIP unavailable");}
+     const url=URL.createObjectURL(await r.blob()),a=put("a","Download");a.href=url;a.download="clips-"+job.slice(0,8)+".zip";document.body.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),60000);note.textContent="ZIP prepared.";
+   }catch(e){note.textContent=e.message;}finally{$("output-zip").disabled=false;}
+ }
+ if(kind==="extractor"){
+   $("output-select-all").onclick=()=>$("output-list").querySelectorAll("input[data-output]").forEach(x=>x.checked=true);
+   $("output-deselect-all").onclick=()=>$("output-list").querySelectorAll("input[data-output]").forEach(x=>x.checked=false);
+   $("output-delete-selected").onclick=()=>{const ids=outputSelection();if(selected&&ids.length)manageOutput(selected,{action:"delete",ids});else $("output-status").textContent="Select clips first.";};
+   $("output-zip").onclick=()=>{if(selected)downloadZip(selected);};
+ }
+ let thumbsObserver=null,reviewDuration=0;
+ function updateOutputView(){
+   if(kind!=="extractor")return;
+   const list=$("output-list"),grid=$("output-view").value==="grid";
+   thumbsObserver?.disconnect();thumbsObserver=null;
+   list.classList.toggle("studio-outputs-grid",grid);
+   const thumbs=list.querySelectorAll("video[data-thumb]");
+   for(const v of thumbs){
+     v.hidden=!grid;
+     if(!grid){v.pause();v.removeAttribute("src");v.load();}
+   }
+   if(!grid)return;
+   const load=v=>{if(!v.hasAttribute("src"))v.src=v.dataset.thumb+"#t=0.1";};
+   if("IntersectionObserver" in window){
+     const observer=new IntersectionObserver(entries=>{for(const e of entries)if(e.isIntersecting){load(e.target);observer.unobserve(e.target);}});
+     thumbsObserver=observer;thumbs.forEach(v=>observer.observe(v));
+   }else Array.from(thumbs).slice(0,12).forEach(load);
+ }
+ function resetReviewPreview(){
+   const video=$("review-video");if(!video)return;
+   video.pause();video.removeAttribute("src");video.load();video.hidden=true;
+   reviewDuration=0;$("review-seek").disabled=true;$("review-seek").value=0;
+   $("review-position").textContent="0.00 s";$("review-timeline").replaceChildren();
+   $("review-preview-note").textContent="";
+ }
+ function drawReviewTimeline(){
+   const line=$("review-timeline");if(!line)return;
+   line.replaceChildren();if(!reviewDuration)return;
+   for(const [a,b] of values("review-ranges")){
+     if(!Number.isFinite(a)||!Number.isFinite(b)||a<0||b<=a||b>reviewDuration)continue;
+     const seg=button(a.toFixed(2)+"–"+b.toFixed(2),()=>{
+       const v=$("review-video");if(v.readyState>=1)v.currentTime=a;
+     });
+     seg.className="studio-timeline-range";
+     seg.style.left=(100*a/reviewDuration)+"%";
+     seg.style.width=(100*(b-a)/reviewDuration)+"%";
+     seg.title=a.toFixed(2)+"–"+b.toFixed(2)+" s";seg.setAttribute("aria-label","Seek to "+seg.title);
+     line.append(seg);
+   }
+ }
+ if(kind==="extractor"){
+   $("output-view").onchange=updateOutputView;
+   const v=$("review-video"),seek=$("review-seek");
+   seek.oninput=()=>{if(v.readyState>=1)v.currentTime=Number(seek.value);};
+   v.onloadedmetadata=()=>{seek.disabled=false;};
+   v.ontimeupdate=()=>{seek.value=Math.min(reviewDuration,v.currentTime);$("review-position").textContent=v.currentTime.toFixed(2)+" s";};
+   v.onerror=()=>{if(!v.hasAttribute("src"))return;seek.disabled=true;$("review-preview-note").textContent="Browser preview unavailable; ranges remain editable.";};
+   $("review-ranges").addEventListener("input",drawReviewTimeline);
+   $("review-ranges").addEventListener("click",drawReviewTimeline);
+ }
+ async function showOutputs(job){
+   resetReviewPreview();thumbsObserver?.disconnect();thumbsObserver=null;
+   selected=job;const stamp=++seq;extras.delete("review-panel");setView("results");
+   $("result-request").value=job;$("person-results").replaceChildren();
+   const list=$("output-list"), video=$("output-preview");if(kind==="extractor")$("output-controls").hidden=true;
+   video.pause();video.removeAttribute("src");video.load();video.hidden=true;list.replaceChildren();$("output-status").textContent="Loading…";
+   try{const data=await api("/requests/"+job+"/outputs");if(stamp!==seq)return;
+     const clips=data.outputs.filter(f=>f.media_type==="video/mp4"),known=clips.every(f=>Number.isFinite(f.duration_ms));
+     $("output-status").textContent=data.outputs.length?(kind==="extractor"?(data.identity?data.identity+" · ":"")+clips.length+" clips"+(known&&clips.length?" · "+(clips.reduce((n,f)=>n+f.duration_ms,0)/1000).toFixed(2)+" seconds":"")+" · ":"")+"Verified files for "+job.slice(0,8):"No verified outputs available for this request.";
+     if(kind==="extractor"){$("output-controls").hidden=!clips.length;$("output-delete-selected").disabled=!data.editable;}
+     for(const file of data.outputs){const row=put("div","");row.className="studio-output";const id=file.id||file.name;
+       if(kind==="extractor"&&file.media_type==="video/mp4"){const check=document.createElement("input");check.type="checkbox";check.dataset.output="";check.value=id;check.setAttribute("aria-label","Select "+file.name);row.append(check);}
+       row.append(put("span",file.name+" · "+(file.size/1024**2).toFixed(2)+" MiB"+(Number.isFinite(file.duration_ms)?" · "+(file.duration_ms/1000).toFixed(2)+" s":"")));
+       const href="/api/v1/studio/requests/"+job+"/outputs/"+encodeURIComponent(id),a=put("a","Download");a.href=href;row.append(a);
+       if(file.media_type==="video/mp4"){
+         const preview=()=>{video.src=href+"?preview=true";video.hidden=false;video.scrollIntoView({block:"nearest"});};
+         if(kind==="extractor"){
+           const thumb=document.createElement("video");thumb.className="studio-clip-thumb";thumb.dataset.thumb=href+"?preview=true";thumb.preload="metadata";thumb.muted=true;thumb.playsInline=true;thumb.hidden=true;thumb.setAttribute("aria-label","Preview "+file.name);thumb.onclick=preview;row.prepend(thumb);
+         }
+         row.append(button("Preview",preview));
+         if(kind==="extractor"&&data.editable){const name=document.createElement("input");name.value=file.name;name.maxLength=128;name.setAttribute("aria-label","Rename clip");row.append(name,button("Rename",()=>manageOutput(job,{action:"rename",ids:[id],name:name.value})),button("Delete",()=>manageOutput(job,{action:"delete",ids:[id]})));}
+       }list.append(row);}
+     if(kind==="extractor")updateOutputView();
+     if(kind==="analyzer"&&data.outputs.some(f=>f.name==="analysis.json"))await showPeople(job,stamp);
+   }catch(err){if(stamp===seq)$("output-status").textContent=err.message;}
+ }
+ async function showPeople(job,stamp){
+   const pane=$("person-results");
+   try{
+     const r=await fetch("/api/v1/studio/requests/"+job+"/outputs/analysis.json",{credentials:"same-origin",cache:"no-store"});
+     if(!r.ok)throw Error("Analysis summary unavailable");
+     const data=await r.json();if(stamp!==seq)return;
+     if(!Array.isArray(data.people))throw Error("Invalid analysis summary");
+     pane.append(put("h3","Detected persons: "+data.people.filter(p=>!p.filtered).length));
+      if(Number.isFinite(data.dominant_face_ratio))pane.append(put("p","Dominant area ratio: "+data.dominant_face_ratio+"x · Timelines are sample-based estimates."));
+      for(const [reason,ranges] of Object.entries(data.excluded_intervals||{})){if(!Array.isArray(ranges))continue;const detail=document.createElement("details");detail.append(put("summary",reason.replaceAll("_"," ")+": "+ranges.length+" excluded ranges"));for(const range of ranges)if(Array.isArray(range)&&range.length===2&&range.every(Number.isFinite))detail.append(put("div",range[0].toFixed(2)+" – "+range[1].toFixed(2)+" s"));pane.append(detail);}
+     if(!data.people.length)pane.append(put("p","No persons detected."));
+     const canExtract=data.timeline_precision==="sample-cell estimate";
+     const options=document.createElement("div");options.className="studio-grid";
+     function choice(label,values){const l=put("label",label),s=document.createElement("select");for(const [name,value] of values)s.add(new Option(name,value));l.append(s);options.append(l);return s;}
+     const gpu=choice("Extraction",[["GPU","true"],["VPS CPU","false"]]);
+     const stitched=choice("Output",[["Separate clips","false"],["Stitched video","true"]]);
+     const audio=choice("Audio",[["Include","true"],["Remove","false"]]);
+     const size=choice("Size limit",[["Original","0"],["720","720"],["1080","1080"],["1440","1440"]]);
+     const qualityLabel=put("label","Quality (%)"),quality=document.createElement("input");quality.type="number";quality.min="50";quality.max="100";quality.value="100";qualityLabel.append(quality);options.append(qualityLabel);
+     const folderLabel=put("label","Output Drive folder (optional)"),folder=document.createElement("input");folder.type="url";folder.maxLength=2048;folderLabel.append(folder);options.append(folderLabel);
+     if(canExtract&&data.people.some(p=>!p.filtered&&Array.isArray(p.segments)&&p.segments.length)){
+       const source=await api("/requests/"+job);if(stamp!==seq)return;
+       if(source.input.source_kind==="youtube"){audio.value="false";audio.disabled=true;}
+       pane.append(put("h3","Extract accepted timelines"),put("p","Exact cut · Whole picture · Verified VPS source reused. No repeat scan."),options);
+     }
+     for(const p of data.people){
+       const segs=Array.isArray(p.segments)?p.segments.filter(x=>Array.isArray(x)&&x.length===2&&x.every(Number.isFinite)&&x[1]>=x[0]):[];
+       const duration=segs.reduce((n,x)=>n+x[1]-x[0],0);
+       const row=put("div","");row.className="studio-output";
+       if(typeof p.thumbnail==="string"&&/^person_\d{3}\.jpg$/.test(p.thumbnail)){const img=document.createElement("img");img.className="studio-person-thumb";img.alt="Representative thumbnail";img.loading="lazy";img.src="/api/v1/studio/requests/"+job+"/outputs/"+encodeURIComponent(p.thumbnail)+"?preview=true";row.append(img);}
+        row.append(put("strong",String(p.name||p.id||"Person")),put("span",p.filtered?"Filtered":"Appearance: "+duration.toFixed(2)+" s"),put("span",segs.length+" ranges"));
+        if(Number.isFinite(data.duration)&&data.duration>0&&segs.length){const line=put("div","");line.className="studio-person-timeline";for(const [a,b] of segs){const seg=put("span","");seg.style.left=(100*a/data.duration)+"%";seg.style.width=(100*(b-a)/data.duration)+"%";seg.title=a.toFixed(2)+" – "+b.toFixed(2)+" s";line.append(seg);}row.append(line);}
+       if(segs.length){const detail=document.createElement("details");detail.append(put("summary","Appearance ranges"));for(const [a,b] of segs)detail.append(put("div",a.toFixed(2)+" – "+b.toFixed(2)+" s"));row.append(detail);}
+       if(canExtract&&!p.filtered&&segs.length&&typeof p.id==="string"){
+         let requestKey=null,fingerprint=null;
+         const note=put("span","");note.setAttribute("role","status");
+         const extract=button("Extract Clips",async()=>{
+           if(!quality.checkValidity()||!folder.checkValidity()){note.textContent="Check quality and output folder.";return;}
+           const payload={gpu_clip_extraction:gpu.value==="true",stitched:stitched.value==="true",include_audio:audio.value==="true",quality:Number(quality.value),max_short_side:Number(size.value),output_folder:folder.value.trim()||null};
+           const current=JSON.stringify(payload);if(current!==fingerprint||!requestKey){requestKey=crypto.randomUUID().replaceAll("-","");fingerprint=current;}
+           extract.disabled=true;note.textContent="Verifying retained source…";
+           try{const result=await api("/requests/"+job+"/persons/"+encodeURIComponent(p.id)+"/extract","POST",{...payload,request_id:requestKey});note.textContent="Queued: "+result.id.slice(0,8)+" · Open Clip Extractor queue.";}
+           catch(e){note.textContent=e.message;}finally{extract.disabled=false;}
+         });row.append(extract,note);
+       }
+       pane.append(row);
+     }
+   }catch(e){if(stamp===seq)pane.textContent=e.message;}
+ }
+ async function showReview(job){
+   resetReviewPreview();thumbsObserver?.disconnect();thumbsObserver=null;
+   const pane=$("review-panel"), rows=$("review-ranges"), note=$("review-status"), approve=$("review-approve");
+   selected=null;$("result-request").value="";$("person-results").replaceChildren();$("output-list").replaceChildren();const video=$("output-preview");video.pause();video.removeAttribute("src");video.load();video.hidden=true;$("output-status").textContent="Select a completed request to inspect its outputs.";
+   extras.add("review-panel");if(kind==="extractor")$("output-controls").hidden=true;setView("results");rows.replaceChildren();note.textContent="Loading scan…";approve.disabled=true;
+   const stamp=++seq;
+   try{
+     const data=await api("/requests/"+job+"/review");if(stamp!==seq)return;
+     note.textContent="Source duration: "+(data.duration_ms/1000)+" s. Review the start/end times. "+(data.ready_for_approval?"":"Waiting for verified scan acknowledgement.");
+     for(const r of data.ranges)fields(rows,["Start (s)","End (s)"],[r.start_ms/1000,r.end_ms/1000],1000);
+     if(kind==="extractor"){
+       reviewDuration=data.duration_ms/1000;$("review-seek").max=reviewDuration;
+       const v=$("review-video");v.hidden=!data.ready_for_approval;
+       if(data.ready_for_approval){v.src="/api/v1/studio/requests/"+job+"/review/source";v.preload="metadata";}
+       else $("review-preview-note").textContent="Waiting for verified scan acknowledgement.";
+       drawReviewTimeline();
+     }
+     $("review-add").onclick=()=>{fields(rows,["Start (s)","End (s)"],[0,Math.min(2,data.duration_ms/1000)],1000);drawReviewTimeline();};
+     approve.disabled=!data.ready_for_approval;
+     approve.onclick=async()=>{
+       approve.disabled=true;
+       try{
+         const ranges=values("review-ranges").map(([a,b])=>({start_ms:Math.round(a*1000),end_ms:Math.round(b*1000)}));
+         if(!ranges.length||ranges.some(r=>!Number.isFinite(r.start_ms)||!Number.isFinite(r.end_ms)||r.start_ms<0||r.end_ms<=r.start_ms||r.end_ms>data.duration_ms))throw Error("Enter valid source ranges");
+         await api("/requests/"+job+"/review","POST",{scan_sha256:data.scan_sha256,ranges});
+         resetReviewPreview();note.textContent="Approved; export queued.";await refresh();
+       }catch(e){note.textContent=e.message;approve.disabled=false;}
+     };
+   }catch(e){note.textContent=e.message;}
+ }
+ async function showBatch(job){
+   const pane=$("batch-panel"), rows=$("batch-members");extras.add("batch-panel");setView("queue");rows.replaceChildren();
+   try{
+     const data=await api("/requests/"+job+"/batch");
+     for(const member of data.requests){
+       const row=put("div","");row.className="studio-output";
+       row.append(put("span",member.ordinal+". "+member.label+" — "+member.state));
+       row.append(button("Outputs",()=>showOutputs(member.id)));
+       if(member.state==="review")row.append(button("Review",()=>showReview(member.id)));
+       rows.append(row);
+     }
+   }catch(e){rows.textContent=e.message;}
+ }
+ const deleting=new Set(), deleted=new Set();
+ async function refresh(){
+   if(refreshing||document.hidden)return;refreshing=true;
+   try{const data=await api("/requests?kind="+kind),rows=$("request-rows");rows.replaceChildren();queueState(data.paused);
+     const picker=$("result-request"), prior=picker.value;let complete=data.requests.filter(j=>j.state==="completed"&&!deleted.has(j.id));
+     if(kind==="extractor"){const filter=$("output-identity-filter"),old=filter.value;filter.replaceChildren(new Option("All identities",""));for(const [id,name] of new Map(complete.filter(j=>j.identity_id).map(j=>[j.identity_id,j.identity_name])).entries())filter.add(new Option(name,id));if([...filter.options].some(o=>o.value===old))filter.value=old;if(filter.value)complete=complete.filter(j=>j.identity_id===filter.value);}
+     picker.replaceChildren(new Option("Select a request",""));for(const job of complete)picker.add(new Option((job.identity_name?job.identity_name+" · ":"")+job.id.slice(0,8),job.id));if([...picker.options].some(o=>o.value===prior))picker.value=prior;
+     if(!data.requests.some(item=>!deleted.has(item.id))){const tr=document.createElement("tr"),td=put("td","No requests yet.");td.colSpan=5;tr.append(td);rows.append(tr);}
+     for(const job of data.requests.filter(item=>!deleted.has(item.id))){const tr=document.createElement("tr");tr.dataset.requestId=job.id;
+       const gpuUploading=job.state==="ready"&&job.message.startsWith("GPU uploading:");
+       [job.id.slice(0,8),gpuUploading?(job.progress===100?"GPU input ready":"Uploading to GPU"):job.state.replaceAll("_"," "),job.progress===null?"—":job.progress+"%",job.message].forEach(t=>tr.append(put("td",t)));
+       const actions=document.createElement("td");actions.append(button("Outputs",()=>showOutputs(job.id)));
+       if(kind==="extractor")actions.append(put("span",job.settings?.gpu_clip_extraction===false?(job.settings.mode==="manual"?"VPS export":"GPU scan + VPS export"):(job.settings?.mode==="manual"?"GPU export":"GPU scan + export")));
+       if(job.state==="batch_expanded")actions.append(button("Batch videos",()=>showBatch(job.id)));
+       if(job.state==="review")actions.append(button("Review ranges",()=>showReview(job.id)));
+       if(job.state==="failed"&&(job.message.startsWith("Drive intake:")||job.message.startsWith("YouTube intake:")))actions.append(button("Retry intake",async()=>{try{await api("/requests/"+job.id+"/intake","POST");status.textContent="Input intake requested";await refresh();}catch(err){status.textContent=err.message;}}));
+       if(job.gpu_command)actions.append(put("span",job.gpu_command==="cancel"?"Cancellation pending":"Retry pending"));
+       else{
+         const gpuAction=(name,action)=>button(name,async()=>{try{await api("/requests/"+job.id+"/gpu/"+action,"POST");status.textContent="GPU "+action+" requested";await refresh();}catch(err){status.textContent=err.message;}});
+         if(job.state==="ready"&&(!job.gpu_phase||["new","create_intent","staging","start_intent","vps_new"].includes(job.gpu_phase))||job.state==="processing"&&["start_intent","processing","vps_processing"].includes(job.gpu_phase))actions.append(gpuAction(job.gpu_phase?.startsWith("vps_")?"Cancel VPS":"Cancel job","cancel"));
+         if(job.state==="failed"&&["failed","failed_clean","vps_failed"].includes(job.gpu_phase))actions.append(gpuAction(job.gpu_phase==="vps_failed"?"Retry VPS":"Retry GPU","retry"));
+       }
+       if(!job.gpu_command&&!gpuUploading&&(!job.gpu_phase||["acknowledged","failed_clean","cancelled_clean","vps_failed","vps_cancelled"].includes(job.gpu_phase))&&["awaiting_input","ready","failed","cancelled","completed"].includes(job.state)){
+         const remove=button(deleting.has(job.id)?"Deleting…":"Delete",async()=>{
+           if(deleting.has(job.id)||deleted.has(job.id))return;
+           deleting.add(job.id);remove.disabled=true;remove.textContent="Deleting…";
+           try{
+             await api("/requests/"+job.id,"DELETE");
+             deleted.add(job.id);
+             // Remove only after the server accepts deletion, including during a concurrent refresh.
+             $("request-rows").querySelectorAll("tr[data-request-id]").forEach(row=>{if(row.dataset.requestId===job.id)row.remove();});
+             for(const option of [...$("result-request").options])if(option.value===job.id)option.remove();
+             if(selected===job.id){selected=null;++seq;$("person-results").replaceChildren();$("output-list").replaceChildren();$("output-preview").pause();$("output-preview").removeAttribute("src");$("output-preview").load();$("output-preview").hidden=true;$("output-status").textContent="Request deleted.";}
+             status.textContent="Request deleted.";await refresh();
+           }catch(err){status.textContent=err.message;remove.disabled=false;remove.textContent="Delete";}
+           finally{deleting.delete(job.id);if(!deleted.has(job.id))await refresh();}
+         });
+         remove.disabled=deleting.has(job.id);actions.append(remove);
+       }
+       if(job.state==="awaiting_input")actions.append(button("Cancel",async()=>{try{await api("/requests/"+job.id+"/cancel","POST");await refresh();if(selected===job.id)await showOutputs(job.id);}catch(err){status.textContent=err.message;}}));
+       tr.append(actions);rows.append(tr);}
+   }catch(err){status.textContent="Refresh failed: "+err.message;}finally{refreshing=false;}
+ }
+ let queueBusy=false;
+ function queueState(paused){$("queue-status").textContent=paused?"Paused":"Active";$("queue-pause").disabled=queueBusy||paused;$("queue-resume").disabled=queueBusy||!paused;}
+ async function queueCommand(action){if(queueBusy)return;queueBusy=true;$("queue-pause").disabled=$("queue-resume").disabled=true;try{const data=await api("/queue/"+action,"POST");queueBusy=false;queueState(data.paused);status.textContent=data.paused?"Queue paused; active work may finish.":"Queue resumed";}catch(err){status.textContent=err.message;}finally{queueBusy=false;await refresh();}}
+ $("queue-pause").onclick=()=>queueCommand("pause");$("queue-resume").onclick=()=>queueCommand("resume");
+ if(kind==="extractor")$("output-identity-filter").onchange=()=>{selected=null;++seq;$("output-list").replaceChildren();$("output-controls").hidden=true;$("output-preview").pause();$("output-preview").hidden=true;$("result-request").value="";refresh();};
+ setView("new");
+ refresh();const timer=setInterval(refresh,10000);window.addEventListener("pagehide",()=>clearInterval(timer),{once:true});
+})();
+
+
+===== ClipCutterWeb/app/modules/studio/contracts.py | blob 009a448c06c19f6cb479057b3f59ad856608c846 =====
+"""Web request contracts. No media decoding, model loading or execution."""
+from typing import Literal, Annotated
+from urllib.parse import urlsplit, parse_qs
+import re
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
+
+class Strict(BaseModel):
+    model_config=ConfigDict(extra="forbid",strict=True,allow_inf_nan=False)
+
+def drive_link(value):
+    try:
+        u=urlsplit(value)
+        if u.scheme!="https" or u.netloc!="drive.google.com" or u.fragment:
+            raise ValueError()
+        if re.fullmatch(r"/(?:file/d|drive/(?:u/\d+/)?folders)/[A-Za-z0-9_-]{10,200}(?:/view|/edit)?/?",u.path):
+            return value
+        if u.path in ("/open","/uc") and len(parse_qs(u.query).get("id",[]))==1 and re.fullmatch(r"[A-Za-z0-9_-]{10,200}",parse_qs(u.query)["id"][0]):
+            return value
+    except (ValueError,TypeError):
+        pass
+    raise ValueError("Use an HTTPS Google Drive file or folder link")
+
+def youtube_link(value):
+    """Only canonical single-video HTTPS links, never arbitrary URLs or playlists."""
+    try:
+        u=urlsplit(value)
+        if u.scheme!="https" or u.fragment:
+            raise ValueError()
+        if u.netloc in ("www.youtube.com","youtube.com","m.youtube.com") and u.path=="/watch":
+            ids=parse_qs(u.query).get("v",[])
+            vid=ids[0] if len(ids)==1 else ""
+        elif u.netloc=="youtu.be":
+            vid=u.path.removeprefix("/")
+        else:
+            raise ValueError()
+        if not re.fullmatch(r"[A-Za-z0-9_-]{11}",vid):
+            raise ValueError()
+        return "https://www.youtube.com/watch?v="+vid
+    except (TypeError,ValueError,AttributeError):
+        raise ValueError("Use a single HTTPS YouTube video link") from None
+
+class Input(Strict):
+    source: str=Field(min_length=1,max_length=2048)
+    source_kind: Literal["auto","video","zip","folder","youtube"]="video"
+    output_folder: str | None=Field(default=None,max_length=2048)
+    @field_validator("output_folder")
+    @classmethod
+    def validate_link(cls,v):
+        return drive_link(v) if v is not None else None
+    @model_validator(mode="after")
+    def kind(self):
+        if self.output_folder and "/folders/" not in urlsplit(self.output_folder).path:
+            raise ValueError("Output destination must be a Drive folder")
+        if self.source_kind=="auto":
+            host=urlsplit(self.source).netloc
+            if host in ("www.youtube.com","youtube.com","m.youtube.com","youtu.be"):
+                self.source_kind="youtube"
+            elif "/folders/" in urlsplit(self.source).path:
+                self.source_kind="folder"
+        if self.source_kind=="youtube":
+            self.source=youtube_link(self.source)
+            return self
+        self.source=drive_link(self.source)
+        if ("/folders/" in urlsplit(self.source).path)!=(self.source_kind=="folder"):
+            raise ValueError("Source type must match the Drive file or folder link")
+        return self
+
+class Range(Strict):
+    start_ms: int=Field(ge=0,le=86400000)
+    end_ms: int=Field(gt=0,le=86400000)
+    @model_validator(mode="after")
+    def valid(self):
+        if self.end_ms<=self.start_ms: raise ValueError("End must exceed start")
+        return self
+
+class Extractor(Strict):
+    kind: Literal["extractor"]="extractor"
+    mode: Literal["reference","manual"]="reference"
+    reference_link: str | None=Field(default=None,max_length=2048)
+    reference_uploads: list[Annotated[str,Field(pattern=r"^[a-f0-9]{64}$")]]=Field(default_factory=list,max_length=12)
+    threshold: float=Field(default=.40,ge=0,le=1)
+    scan_quality: Literal["rapid","balanced","thorough"]="balanced"
+    ranges: list[Range]=Field(default_factory=list,max_length=1000)
+    gpu_clip_extraction: bool=True
+    cut_mode: Literal["accurate","copy"]="accurate"
+    stitched: bool=False
+    include_audio: bool=True
+    quality: int=Field(default=100,ge=50,le=100)
+    max_short_side: Literal[0,720,1080,1440]=0
+    framing: Literal["whole","dynamic","landscape","portrait","square"]="whole"
+    minimum_ms: int | None=Field(default=None,ge=100,le=600000)
+    maximum_ms: int | None=Field(default=None,ge=100,le=600000)
+    @field_validator("reference_link")
+    @classmethod
+    def validate_reference(cls,v): return drive_link(v) if v is not None else None
+    @model_validator(mode="after")
+    def check(self):
+        if (self.mode=="reference" or self.framing!="whole") and not (self.reference_link or self.reference_uploads):
+            raise ValueError("Reference images required")
+        if not self.gpu_clip_extraction and self.framing!="whole":raise ValueError("VPS extraction supports Whole picture framing only; enable GPU for person framing")
+        if self.mode=="manual" and not self.ranges: raise ValueError("Manual ranges required")
+        if self.mode=="reference" and self.ranges: raise ValueError("Reference scan cannot include manual ranges")
+        ordered=sorted(self.ranges,key=lambda r:r.start_ms)
+        if any(a.end_ms>b.start_ms for a,b in zip(ordered,ordered[1:])): raise ValueError("Overlapping ranges")
+        if (self.minimum_ms is None)!=(self.maximum_ms is None): raise ValueError("Both duration limits required")
+        if self.minimum_ms is not None and (self.minimum_ms>self.maximum_ms or self.cut_mode!="accurate" or self.stitched or self.framing!="whole"):
+            raise ValueError("Strict limits require accurate separate whole-picture clips and valid bounds")
+        return self
+
+class Region(Strict):
+    x: float=Field(ge=0,lt=1)
+    y: float=Field(ge=0,lt=1)
+    w: float=Field(gt=0,le=1)
+    h: float=Field(gt=0,le=1)
+    @model_validator(mode="after")
+    def check(self):
+        if self.x+self.w>1.00000001 or self.y+self.h>1.00000001: raise ValueError("Region outside frame")
+        return self
+
+class Analyzer(Strict):
+    kind: Literal["analyzer"]="analyzer"
+    sample_interval_ms: int=Field(default=1000,ge=250,le=10000)
+    similarity_threshold: float=Field(default=.50,ge=0,le=1)
+    dominant_face_ratio: float=Field(default=2.5,ge=1.1,le=20)
+    ignore_background_faces: bool=False
+    ignore_static_faces: bool=False
+    ignore_regions: list[Region]=Field(default_factory=list,max_length=32)
+    reference_link: str | None=Field(default=None,max_length=2048)
+    reference_uploads: list[Annotated[str,Field(pattern=r"^[a-f0-9]{64}$")]]=Field(default_factory=list,max_length=12)
+    @field_validator("reference_link")
+    @classmethod
+    def validate_reference(cls,v): return drive_link(v) if v is not None else None
+
+class JobRequest(Strict):
+    input: Input
+    settings: Annotated[Extractor|Analyzer,Field(discriminator="kind")]
+    request_id: str=Field(pattern=r"^[a-f0-9]{32}$")
+    @model_validator(mode="after")
+    def check(self):
+        if self.settings.reference_link and self.settings.reference_uploads:
+            raise ValueError("Choose Drive or uploaded references, not both")
+        if isinstance(self.settings,Extractor) and self.settings.mode=="manual" and self.input.source_kind not in ("auto","video","youtube"):
+            raise ValueError("Manual ranges require a single video source")
+        if self.input.source_kind=="youtube" and isinstance(self.settings,Extractor) and self.settings.include_audio:
+            raise ValueError("YouTube intake is video-only; select Remove audio")
+        return self
+
+
+===== ClipCutterWeb/app/modules/studio/routes.py | blob 25abf15c66f74d15922d65201212402d40f370dc =====
+from fastapi import APIRouter, Depends, HTTPException, File, Form, UploadFile
+from fastapi.responses import FileResponse, PlainTextResponse
+from .performance import report
+from starlette.background import BackgroundTask
+from . import identity_library as lib, output_names as names
+from typing import Literal
+from app.auth import Principal,current_principal
+from app.modules.admin.security import require_csrf
+from .contracts import JobRequest
+from .store import Store
+from .intake import Bridge
+from .scheduler import Control
+from .lifecycle import LifecycleError
+from . import youtube
+from .review import Approval, get_review, approve, source_preview
+from .uploads import create_uploaded, discard_uploads
+from .person_extract import PersonExtraction, queue_person
+
+router=APIRouter(prefix="/api/v1/studio")
+def store(principal:Principal=Depends(current_principal)):
+    return Store(principal.username)
+
+@router.get("/capabilities")
+def capabilities(_:Principal=Depends(current_principal)):
+    available=Bridge().available()
+    yt=youtube.available()
+    return {"input_intake":available,"youtube_intake":yt,"worker_dispatch":False,"output_receiver":False,
+            "request_storage":True,"message":("Drive intake available." if available else "Drive intake bridge unavailable.")+
+            (" YouTube runtime configured (authentication verified on download)." if yt else " YouTube intake not configured.")+
+            " GPU transport not connected."}
+
+@router.post("/requests",dependencies=[Depends(require_csrf)],status_code=201)
+def create(req:JobRequest,s:Store=Depends(store)):
+    if req.settings.reference_uploads: raise HTTPException(422,"Use the reference upload endpoint")
+    return s.create(req)
+
+@router.post("/requests/upload",dependencies=[Depends(require_csrf)],status_code=201)
+def upload(payload:str=Form(...),images:list[UploadFile]=File(default=[]),s:Store=Depends(store)):
+    import json
+    try:data=json.loads(payload)
+    except ValueError:raise HTTPException(422,"Invalid upload payload") from None
+    if isinstance(data,dict) and data.get("library_action"):
+        return lib.upload_action(s,data,images)
+    return create_uploaded(s,payload,images)
+
+@router.get("/identities")
+def identities(s:Store=Depends(store)):return {"identities":lib.listing(s)}
+
+@router.post("/identities",dependencies=[Depends(require_csrf)],status_code=201)
+def add_identity(data:lib.Name,s:Store=Depends(store)):return lib.create(s,data.name)
+
+@router.patch("/identities/{identity}",dependencies=[Depends(require_csrf)])
+def rename_identity(identity:str,data:lib.Name,s:Store=Depends(store)):return lib.rename(s,identity,data.name)
+
+@router.delete("/identities/{identity}",dependencies=[Depends(require_csrf)])
+def delete_identity(identity:str,s:Store=Depends(store)):return lib.delete(s,identity)
+
+@router.get("/identities/{identity}/images/{image}")
+def image_preview(identity:str,image:str,s:Store=Depends(store)):
+    p,row=lib.image_path(s,identity,image)
+    return FileResponse(p,media_type={".jpg":"image/jpeg",".jpeg":"image/jpeg",".png":"image/png",".webp":"image/webp"}[p.suffix],headers={"Cache-Control":"private, no-store","X-Content-Type-Options":"nosniff"})
+
+@router.patch("/identities/{identity}/images/{image}",dependencies=[Depends(require_csrf)])
+def rename_image(identity:str,image:str,data:lib.Name,s:Store=Depends(store)):return lib.rename_image(s,identity,image,data.name)
+
+@router.post("/identities/{identity}/images/delete",dependencies=[Depends(require_csrf)])
+def delete_images(identity:str,data:lib.Selection,s:Store=Depends(store)):return lib.delete_images(s,identity,data.ids)
+
+@router.post("/identity-requests",dependencies=[Depends(require_csrf)],status_code=201)
+def identity_request(data:lib.IdentityRequest,s:Store=Depends(store)):return lib.create_request(s,data)
+
+@router.get("/requests")
+def listing(kind:Literal["extractor","analyzer"],s:Store=Depends(store)):
+    rows=s.list(kind)
+    with s.connect() as c:
+        snapshots={r["job_id"]:dict(r) for r in c.execute("SELECT job_id,identity_id,label FROM request_identities")}
+    for row in rows:
+        if row["id"] in snapshots:
+            x=snapshots[row["id"]];row.update(identity_id=x["identity_id"],identity_name=x["label"])
+    return {"requests":rows,"paused":Control(s).snapshot()["paused"]}
+
+@router.post("/queue/{action}",dependencies=[Depends(require_csrf)])
+def queue_action(action:Literal["pause","resume"],s:Store=Depends(store)):
+    try:return {"paused":Control(s).set_paused(action=="pause")["paused"]}
+    except LifecycleError as e:raise HTTPException(409,str(e)) from None
+
+@router.post("/requests/{job}/intake",dependencies=[Depends(require_csrf)],status_code=202)
+def intake(job:str,s:Store=Depends(store)):
+    # Requeue only a failed intake. Never start another active transfer from HTTP.
+    with s.admission():
+        row=s.get(job)
+        if row["state"]!="failed" or not row["message"].startswith(("Drive intake:","YouTube intake:")):
+            raise HTTPException(409,"Retry is available only for failed input downloads")
+        s.transition(job,"failed","awaiting_input","Queued for input retry")
+    return {"accepted":True}
+
+@router.get("/performance-report")
+def performance_report(hours:Literal["1","24","168"]="24",s:Store=Depends(store)):
+    return PlainTextResponse(report(s,int(hours)),headers={"Content-Disposition":"attachment; filename=clipcutter-performance.txt",
+        "Cache-Control":"private, no-store","X-Content-Type-Options":"nosniff"})
+
+@router.get("/requests/{job}")
+def detail(job:str,s:Store=Depends(store)): return s.get(job)
+
+@router.post("/requests/{job}/cancel",dependencies=[Depends(require_csrf)])
+def cancel(job:str,s:Store=Depends(store)):
+    with s.admission():
+        row=s.cancel(job)
+        discard_uploads(s,job)
+        return row
+
+@router.post("/requests/{job}/gpu/{action}",dependencies=[Depends(require_csrf)],status_code=202)
+def gpu_action(job:str,action:Literal["cancel","retry"],s:Store=Depends(store)):
+    return s.gpu_command(job,action)
+
+@router.delete("/requests/{job}",dependencies=[Depends(require_csrf)])
+def delete(job:str,s:Store=Depends(store)):
+    with s.admission():
+        row=s.delete_request(job)
+        discard_uploads(s,job)
+        return row
+
+@router.get("/requests/{job}/batch")
+def batch(job:str,s:Store=Depends(store)):
+    from .batch import members
+    return {"requests":members(s,job)}
+
+@router.get("/requests/{job}/review")
+def review(job:str,s:Store=Depends(store)): return get_review(s,job)
+
+@router.get("/requests/{job}/review/source")
+def review_source(job:str,s:Store=Depends(store)):
+    path,media=source_preview(s,job)
+    return FileResponse(path,media_type=media,headers={"Cache-Control":"private, no-store","X-Content-Type-Options":"nosniff"})
+
+@router.post("/requests/{job}/review",dependencies=[Depends(require_csrf)])
+def approve_review(job:str,value:Approval,s:Store=Depends(store)): return approve(s,job,value)
+
+@router.post("/requests/{job}/persons/{person}/extract",dependencies=[Depends(require_csrf)],status_code=201)
+def extract_person(job:str,person:str,data:PersonExtraction,s:Store=Depends(store)):
+    return queue_person(s,job,person,data)
+
+@router.get("/requests/{job}/outputs")
+def outputs(job:str,s:Store=Depends(store)): return names.visible(s,job)
+
+@router.post("/requests/{job}/outputs/manage",dependencies=[Depends(require_csrf)])
+def manage_outputs(job:str,data:names.Change,s:Store=Depends(store)):return names.change(s,job,data)
+
+@router.post("/requests/{job}/outputs/zip",dependencies=[Depends(require_csrf)])
+def zip_outputs(job:str,data:lib.Selection,s:Store=Depends(store)):
+    path=names.make_zip(s,job,data.ids)
+    return FileResponse(path,media_type="application/zip",filename="clips-"+job[:8]+".zip",background=BackgroundTask(path.unlink,missing_ok=True))
+
+@router.get("/requests/{job}/outputs/{name}")
+def download(job:str,name:str,preview:bool=False,s:Store=Depends(store)):
+    path,row,display=names.download(s,job,name)
+    # Only verified MP4 and JPEG can be previewed inline.
+    media=row["media_type"]
+    inline=preview and media in ("video/mp4","image/jpeg")
+    return FileResponse(path,media_type=media if media in ("video/mp4","image/jpeg") else "application/octet-stream",
+        filename=display,content_disposition_type="inline" if inline else "attachment",
+        headers={"Cache-Control":"private, no-store","X-Content-Type-Options":"nosniff"})
+
+
+===== ClipCutterWeb/app/modules/studio/person_extract.py | blob a4844fca0fb5b9baabb4d8ee968ad29334c4026e =====
+"""Queue exact cuts from a completed anonymous analysis; reuse verified local source."""
+import hashlib
+import json
+import math
+import os
+import re
+import shutil
+import time
+from uuid import uuid4
+from typing import Literal
+from fastapi import HTTPException
+from pydantic import Field, ValidationError
+from .contracts import Strict,JobRequest
+from .store import safe_dir
+from .batch import copy_verified,syncdir
+from .dispatch import sha_file,NAME,SHA
+from .intake import LIMIT,verify_format
+
+class PersonExtraction(Strict):
+    request_id:str=Field(pattern=r"^[a-f0-9]{32}$")
+    gpu_clip_extraction:bool=True
+    stitched:bool=False
+    include_audio:bool=True
+    quality:int=Field(default=100,ge=50,le=100)
+    max_short_side:Literal[0,720,1080,1440]=0
+    output_folder:str|None=Field(default=None,max_length=2048)
+
+def ready_parent(store,c,jid):
+    row=store.row(c,jid)
+    attempt=c.execute("SELECT phase FROM gpu_attempts WHERE job_id=?",(jid,)).fetchone() if c.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='gpu_attempts'").fetchone() else None
+    if row["kind"]!="analyzer" or row["state"]!="completed" or not attempt or attempt["phase"]!="acknowledged":
+        raise HTTPException(409,"Wait for verified analyzer delivery and GPU acknowledgement")
+    return store.public(row)
+
+def queue_person(store,jid,person_id,data):
+    if not re.fullmatch(r"[a-f0-9]{12}",person_id):raise HTTPException(404,"Person not found")
+    with store.connect() as c:
+        parent=ready_parent(store,c,jid)
+    path,meta=store.output_path(jid,"analysis.json")
+    if meta["size"]>8*1024*1024 or sha_file(path)!=meta["sha256"]:raise HTTPException(409,"Analysis summary changed")
+    try:
+        summary=json.loads(path.read_bytes())
+        if not isinstance(summary.get("people"),list):raise ValueError()
+        people=[p for p in summary["people"] if p.get("id")==person_id]
+        if len(people)!=1:raise HTTPException(404,"Person not found")
+        p=people[0]
+        # Never accept unfiltered legacy analysis or browser-supplied timestamps.
+        if p.get("filtered") is not False or summary.get("timeline_precision")!="sample-cell estimate" or not p.get("segments"):
+            raise HTTPException(409,"No accepted dominant-face timeline; run updated analysis")
+        duration=summary["duration"]
+        if type(duration) not in (int,float) or not math.isfinite(duration) or not 0<duration<=7200.1:raise ValueError()
+        ranges=[]
+        for a,b in p["segments"]:
+            if any(type(v) not in (int,float) or not math.isfinite(v) for v in (a,b)) or not 0<=a<b<=duration+.001:raise ValueError()
+            # Conservative integer-ms rounding keeps the cut inside accepted samples.
+            start=math.ceil(a*1000-1e-7);end=math.floor(b*1000+1e-7)
+            if end>start:ranges.append({"start_ms":start,"end_ms":end})
+        if not ranges:raise ValueError()
+        label=p["name"]
+        if not isinstance(label,str) or not re.fullmatch(r"Person [1-9][0-9]{0,2}",label):raise ValueError()
+        inp={**parent["input"],"output_folder":data.output_folder}
+        if inp["source_kind"] not in ("video","youtube"):raise ValueError()
+        opts=data.model_dump(exclude={"request_id","output_folder"})
+        if inp["source_kind"]=="youtube":opts["include_audio"]=False
+        req=JobRequest.model_validate({"request_id":data.request_id,"input":inp,
+            "settings":{"kind":"extractor","mode":"manual","ranges":ranges,"cut_mode":"accurate","framing":"whole",**opts}})
+        root=store.root/"inputs"/jid
+        manifest=json.loads((root/"manifest.json").read_bytes())
+        source=[x for x in manifest["files"] if x["role"]=="source"]
+        if manifest.get("version")!=1 or len(source)!=1:raise ValueError()
+        item=source[0];name=item["file"]
+        if not NAME.fullmatch(name) or type(item["size"]) is not int or not 0<item["size"]<=LIMIT or not SHA.fullmatch(item["sha256"]) or summary.get("source_sha256")!=item["sha256"]:raise ValueError()
+        source_path=root/name
+        if source_path.resolve()!=source_path or not source_path.is_file() or source_path.stat().st_size!=item["size"]:raise ValueError()
+    except HTTPException:raise
+    except (OSError,ValueError,TypeError,KeyError,AttributeError,ValidationError):
+        raise HTTPException(409,"Invalid verified source or accepted timeline; extraction not queued") from None
+    payload=json.dumps(req.model_dump(exclude={"request_id"}),sort_keys=True,separators=(",",":"))
+    # Anonymous identity snapshot for unique Person_N naming, not a library enrollment.
+    identity=hashlib.sha256(("analysis-person:"+jid+":"+person_id).encode()).hexdigest()[:32]
+    slug=label.replace(" ","_")+"_"+jid[:8]
+    def existing(c):
+        prior=c.execute("SELECT * FROM requests WHERE request_id=? AND owner=?",(data.request_id,store.owner)).fetchone()
+        if not prior:return None
+        snap=c.execute("SELECT identity_id FROM request_identities WHERE job_id=?",(prior["id"],)).fetchone()
+        if prior["payload"]!=payload or not snap or snap[0]!=identity:
+            raise HTTPException(409,"Request ID already used with different settings")
+        return store.public(prior)
+    with store.connect() as c:
+        old=existing(c)
+        if old:return old
+    inputs=safe_dir(store.root/"inputs")
+    child=uuid4().hex
+    work=safe_dir(inputs/(child+".person"))
+    dest=inputs/child
+    try:
+        copy_verified(source_path,work/name,item["size"],item["sha256"])
+        verify_format(work/name,"video",(work/name).suffix.lower())
+        with (work/"manifest.json").open("x") as f:
+            json.dump({"version":1,"files":[{"role":"source","file":name,"size":item["size"],"sha256":item["sha256"]}]},f)
+            f.flush();os.fsync(f.fileno())
+        syncdir(work)
+        with store.admission(),store.connect() as c:
+            c.execute("BEGIN IMMEDIATE")
+            ready_parent(store,c,jid)
+            old=existing(c)
+            if old:return old
+            count=c.execute("SELECT count(*) FROM requests WHERE owner=? AND state IN ('ready','awaiting_input','staging')",(store.owner,)).fetchone()[0]
+            if count>=500:raise HTTPException(409,"Pending request limit reached")
+            work.rename(dest);syncdir(inputs)
+            now=int(time.time())
+            c.execute("INSERT INTO requests VALUES (?,?,?,?,?,?,?,?,?,?)",(child,req.request_id,store.owner,"extractor",payload,"ready",now,now,100,
+                "Verified local source · "+label+" · accepted analyzer ranges"))
+            c.execute("INSERT INTO request_identities VALUES(?,?,?,?)",(child,identity,label+" ("+jid[:8]+")",slug))
+            return store.public(store.row(c,child))
+    except HTTPException:raise
+    except (OSError,RuntimeError,ValueError) as exc:
+        raise HTTPException(409,"Could not stage verified local source: "+str(exc)[:200]) from None
+    finally:
+        if work.exists():shutil.rmtree(work)
+        if dest.exists():
+            with store.connect() as c:
+                if not c.execute("SELECT 1 FROM requests WHERE id=?",(child,)).fetchone():shutil.rmtree(dest)
+
+
+===== ClipCutterGPU/worker/analyzer/dominance.py | blob 4477c9efcaab5836005c42bd2ed2dc494bb7b940 =====
+"""Anonymous, video-local dominance policy. Compare bounding-box area, not width."""
+def selected_indices(boxes,ratio):
+    areas=[max(0,b[2]-b[0])*max(0,b[3]-b[1]) for b in boxes]
+    ranked=sorted((i for i,a in enumerate(areas) if a>0),key=lambda i:(-areas[i],i))
+    if not ranked:return set(),"no_face"
+    if len(ranked)==1:return {ranked[0]},"single"
+    if areas[ranked[0]]>=ratio*areas[ranked[1]]:return {ranked[0]},"dominant"
+    return set(),"similar_size"
+
+def subtract_ranges(ranges,excluded):
+    out=[]
+    for start,end in ranges:
+        pos=start
+        for a,b in excluded:
+            if b<=pos:continue
+            if a>=end:break
+            if a>pos:out.append([pos,min(a,end)])
+            pos=max(pos,b)
+            if pos>=end:break
+        if pos<end:out.append([pos,end])
+    return [[round(a,3),round(b,3)] for a,b in out if b>a]
+
+
+===== ClipCutterGPU/worker/analyzer/vendor/analyzer.py | blob 09edb325025c860bd35c6b8b84f7230cc9772ee9 =====
+import json, csv, uuid, time, os
+from pathlib import Path
+import cv2
+import numpy as np
+from .engine import Engine,unit
+from .filters import filter_observations, diverse_refs
+from ..dominance import selected_indices, subtract_ranges
+
+def atomic_json(path,data):
+    path=Path(path);path.parent.mkdir(parents=True,exist_ok=True);tmp=path.with_name(path.name+'.'+uuid.uuid4().hex+'.tmp')
+    try:
+        tmp.write_text(json.dumps(data,indent=2,ensure_ascii=False),encoding='utf-8');os.replace(tmp,path)
+    finally:tmp.unlink(missing_ok=True)
+
+def intervals(samples,duration,step):
+    # Each positive sample represents its surrounding sampling cell, not an exact boundary.
+    out=[]
+    for t in sorted(set(samples)):
+        a=max(0,t-step/2); b=min(duration,t+step/2)
+        if b<=a: continue
+        if out and a<=out[-1][1]+.005: out[-1][1]=max(out[-1][1],b)
+        else: out.append([a,b])
+    return [[round(a,3),round(b,3)] for a,b in out]
+
+def box_iou(a,b):
+    x=max(a[0],b[0]);y=max(a[1],b[1]);X=min(a[2],b[2]);Y=min(a[3],b[3])
+    intersect=max(0,X-x)*max(0,Y-y)
+    union=max(0,a[2]-a[0])*max(0,a[3]-a[1])+max(0,b[2]-b[0])*max(0,b[3]-b[1])-intersect
+    return intersect/union if union>0 else 0.
+
+def assign(groups,embedding,used,threshold,*,box=None,timestamp=None,step=None):
+    candidates=[(float(np.dot(unit(g['_sum']),embedding)),i) for i,g in enumerate(groups) if np.linalg.norm(g['_sum'])>1e-8]
+    candidates.sort(key=lambda pair:(-pair[0],pair[1]))
+    score,i=candidates[0] if candidates else (-1,-1)
+    runner=candidates[1][0] if len(candidates)>1 else -1
+    if i not in used and score>=threshold and score-runner>=.08: return i
+    # Spatial continuity is only a tie-breaker between *recent* plausible
+    # embedding matches. It is not an identity confirmation or interpolation.
+    if box is not None and timestamp is not None and step is not None:
+        spatial=[]
+        for similarity,index in candidates:
+            if index in used or similarity<threshold:continue
+            obs=groups[index].get('observations',[])
+            if not obs:continue
+            last=obs[-1]
+            if 'box_norm' in last and 0<timestamp-last['time']<=step*1.5+.001:
+                spatial.append((box_iou(box,last['box_norm']),index))
+        spatial.sort(key=lambda pair:(-pair[0],pair[1]))
+        if spatial and spatial[0][0]>=.35 and spatial[0][0]-(spatial[1][0] if len(spatial)>1 else 0)>=.15:
+            index=spatial[0][1];groups[index]['identity_status']='uncertain';return index
+    groups.append({'id':uuid.uuid4().hex[:12],'name':f'Person {len(groups)+1}','_sum':np.zeros_like(embedding),'observations':[],'references':[],'ignored':False,'identity_status':'uncertain' if score>=threshold-.08 else 'unknown'}); return len(groups)-1
+
+def analyze(video,folder,models,gpu,step,threshold,size,progress,cancel,live=None,filters=None,engine=None,persist=True,store_crops=True,representatives=False):
+    if step<=0 or not 0<=threshold<=1: raise ValueError('Invalid analysis settings')
+    folder=Path(folder); folder.mkdir(parents=True,exist_ok=False); refs=folder/'references'; refs.mkdir()
+    started=time.perf_counter(); engine=engine or Engine(models,gpu,size); cap=cv2.VideoCapture(str(video)); groups=[]; excluded={"similar_size":[],"no_face":[]}; frames=0; last=-1.; next_t=0.; observed=0; last_live=0
+    try:
+        if not cap.isOpened(): raise RuntimeError('Cannot decode video')
+        fps=cap.get(cv2.CAP_PROP_FPS); count=cap.get(cv2.CAP_PROP_FRAME_COUNT)
+        if fps<=0: raise RuntimeError('Invalid video frame rate')
+        duration=count/fps if count>0 else 0
+        while not cancel():
+            ok=cap.grab()
+            if not ok: break
+            timestamp=cap.get(cv2.CAP_PROP_POS_MSEC)/1000; nominal=frames/fps; frames+=1
+            t=timestamp if timestamp>=0 and timestamp>last else max(nominal,last+1/fps)
+            last=t
+            if t+1e-6<next_t: continue
+            while next_t<=t+1e-6: next_t+=step
+            ok,img=cap.retrieve()
+            if not ok: raise RuntimeError('Frame decode failed')
+            observed+=1; used=set()
+            boxes=[]; h,w=img.shape[:2]
+            detections=engine.get(img)
+            ratio=(filters or {}).get("dominant_face_ratio")
+            accepted,reason=selected_indices([x[3] for x in detections],ratio) if ratio is not None else (set(range(len(detections))),"legacy")
+            if reason in excluded:excluded[reason].append(t)
+            for index,(e,crop,q,box,confidence) in enumerate(detections):
+                x,y,X,Y=box; normalized=[x/w,y/h,X/w,Y/h]
+                i=assign(groups,e,used,threshold,box=normalized,timestamp=t,step=step); used.add(i); g=groups[i]; g['_sum']+=e
+                if representatives and len(groups)>500:raise RuntimeError("Analyzer group limit exceeded; split the source video")
+                refdir=refs/g['id']; refdir.mkdir(exist_ok=True)
+                # Keep each sampled face so groups can be corrected after analysis.
+                path=refdir/f'{observed:07d}.jpg'; rel=path.relative_to(folder).as_posix()
+                if store_crops:
+                    ok,data=cv2.imencode('.jpg',crop)
+                    if not ok: raise RuntimeError('Could not encode reference crop')
+                    path.write_bytes(data.tobytes())
+                if representatives and index in accepted and q>g.get("_representative_quality",-1):
+                    ch,cw=crop.shape[:2]; factor=min(1,256/max(ch,cw))
+                    thumbnail=cv2.resize(crop,(max(1,round(cw*factor)),max(1,round(ch*factor))))
+                    ok,data=cv2.imencode(".jpg",thumbnail,[cv2.IMWRITE_JPEG_QUALITY,85])
+                    if not ok:raise RuntimeError("Could not encode representative thumbnail")
+                    best=refdir/"representative.jpg";best.write_bytes(data.tobytes())
+                    g["_representative_quality"]=q
+                    g["representative"]=best.relative_to(folder).as_posix()
+                sig=cv2.resize(cv2.cvtColor(crop,cv2.COLOR_BGR2GRAY),(8,8)).ravel().tolist()
+                g['observations'].append({'time':round(t,3),'image':rel,'quality':q,'embedding':e.tolist(),'box_norm':normalized,'face_size':min(X-x,Y-y),'confidence':confidence,'signature':sig,'dominance_accepted':index in accepted})
+                boxes.append((g['id'],g['name'],normalized))
+            if live and time.monotonic()-last_live>=.25:
+                last_live=time.monotonic()
+                view={'duration':max(duration,t+step),'sample_interval':step,'filters':filters or {},'people':[dict(id=g['id'],name=g['name'],ignored=False,identity_status=g['identity_status'],observations=g['observations']) for g in groups]}
+                refresh(view)
+                summary=[{k:g[k] for k in ('id','name','ignored','identity_status','segments','references','filter_reasons','filtered','raw_segments')} for g in view['people']]
+                small=cv2.resize(img,(min(w,960),max(1,round(h*min(w,960)/w))))
+                live(t,small,boxes,summary,view['duration'],folder)
+            progress(t,duration,engine.device,len(groups),engine.warning,frames,observed)
+        if cancel(): raise InterruptedError('Cancelled; no completed project saved')
+        if frames==0: raise RuntimeError('No decoded frames')
+        if duration and frames+1<count: raise RuntimeError('Video ended before reported frame count; analysis incomplete')
+        duration=max(last+1/fps, duration)
+        data={'decoded_frames':frames,'analyzed_frames':observed,'version':2,'source':str(Path(video).resolve()),'duration':round(duration,3),'sample_interval':step,'threshold':threshold,'detector_size':size,'device':engine.device,'warning':engine.warning,'elapsed_seconds':round(time.perf_counter()-started,2),'people':groups,'filters':filters or {}}
+        data["excluded_intervals"]={k:intervals(v,duration,step) for k,v in excluded.items()}
+        for g in groups:
+            g.pop('_sum');g.pop('_representative_quality',None)
+        refresh(data)
+        if persist: save_project(folder,data)
+        return data
+    finally: cap.release()
+
+def refresh(data):
+    for g in data['people']:
+        active,reasons=filter_observations(g,data,intervals)
+        g['raw_segments']=intervals([o['time'] for o in g['observations']],data['duration'],data['sample_interval'])
+        g['segments']=intervals([o['time'] for o in active],data['duration'],data['sample_interval'])
+        excluded=data.get("excluded_intervals",{})
+        g["segments"]=subtract_ranges(g["segments"],sorted(excluded.get("similar_size",[])+excluded.get("no_face",[])))
+        g['filter_reasons']=reasons; g['filtered']=not bool(g['segments']) and bool(g['observations'])
+        g['references']=diverse_refs(active or g['observations'])
+
+def save_project(folder,data):
+    """Stage all outputs before publishing; analysis.json is authoritative."""
+    refresh(data);folder=Path(folder);folder.mkdir(parents=True,exist_ok=True)
+    token=uuid.uuid4().hex
+    targets={name:folder/(name+'.'+token+'.tmp') for name in ('analysis.json','timeline.csv','timeline.txt')}
+    try:
+        targets['analysis.json'].write_text(json.dumps(data,indent=2,ensure_ascii=False),encoding='utf-8')
+        with targets['timeline.csv'].open('w',newline='',encoding='utf-8-sig') as f:
+            w=csv.writer(f);w.writerow(['person_id','person','start_seconds','end_seconds'])
+            for g in data['people']:
+                if not g.get('ignored'):
+                    for a,b in g['segments']:w.writerow([g['id'],g['name'],a,b])
+        rows=sorted((a,b,g['name']) for g in data['people'] if not g.get('ignored') for a,b in g['segments'])
+        targets['timeline.txt'].write_text('\n'.join(f'{a:.3f} - {b:.3f} | {n}' for a,b,n in rows),encoding='utf-8')
+        for name in ('timeline.csv','timeline.txt','analysis.json'):os.replace(targets[name],folder/name)
+    finally:
+        for tmp in targets.values():tmp.unlink(missing_ok=True)
+
+def merge_groups(data, ids):
+    gs=[g for g in data['people'] if g['id'] in ids]
+    if len(gs)<2: raise ValueError('Select at least two groups')
+    for g in gs[1:]: gs[0]['observations'].extend(g['observations'])
+    gs[0]['observations'].sort(key=lambda o:o['time'])
+    clear_identity(gs[0])
+    gs[0]['name']='Merged person (review)'
+    removed={g['id'] for g in gs[1:]}
+    data['people']=[g for g in data['people'] if g['id'] not in removed]; refresh(data)
+
+def clear_identity(group):
+    for key in ('library_id','match_score','match_candidate'):
+        group.pop(key,None)
+    group['identity_status']='uncertain'
+
+def split_group(data,id,indices):
+    g=next(g for g in data['people'] if g['id']==id); chosen=set(indices)
+    if not chosen or len(chosen)>=len(g['observations']) or any(i<0 or i>=len(g['observations']) for i in chosen): raise ValueError('Select some, but not all observations')
+    new=dict(id=uuid.uuid4().hex[:12],name='Split person (review)',identity_status='uncertain',observations=[o for i,o in enumerate(g['observations']) if i in chosen],ignored=False)
+    g['observations']=[o for i,o in enumerate(g['observations']) if i not in chosen]; clear_identity(g); g['name']='Person (review)'; data['people'].append(new); refresh(data)
+
+
+===== ClipCutterGPU/worker/analyzer/vendor/filters.py | blob 24e8bfc7d182378d9153e8fd4661bd71c17e4529 =====
+"""Reversible heuristics on stored observations; no inference on filter changes."""
+import numpy as np
+DEFAULTS={'background':True,'static':True,'min_face':40,'confidence':.60,'min_duration':1.,'regions':[]}
+def static_overlay(g, duration):
+    obs=sorted((o for o in g['observations'] if 'box_norm' in o and 'signature' in o),key=lambda o:o['time'])
+    if len(obs)<6 or duration<4: return False
+    if obs[-1]['time']-obs[0]['time']<max(3,duration*.65): return False
+    b=np.asarray([o['box_norm'] for o in obs]); median=np.median(b,axis=0); x,y,X,Y=median
+    if not ((x<.2 or X>.8) and (y<.2 or Y>.8) and X-x<.25 and Y-y<.25): return False
+    stable=(np.max(abs(b-median),axis=1)<.012).mean()
+    sig=np.asarray([o['signature'] for o in obs],dtype=float); delta=np.mean(abs(sig-np.median(sig,axis=0)),axis=1)
+    return stable>=.9 and (delta<5).mean()>=.9
+
+def filter_observations(g,data,intervals):
+    f={**DEFAULTS,**data.get('filters',{})} if 'filters' in data else {'background':False,'static':False,'regions':[]}
+    obs=g['observations']; reasons=[]
+    if any(not o.get('dominance_accepted',True) for o in obs):reasons.append('Non-dominant or similarly sized faces')
+    obs=[o for o in obs if o.get('dominance_accepted',True)]
+    if g.get('force_include'):return list(obs),[]
+    if f.get('static') and static_overlay(g,data['duration']): return [],reasons+['Static corner portrait (estimated)']
+    active=[]
+    for o in obs:
+        if f.get('background') and (o.get('face_size',1e9)<f['min_face'] or o.get('confidence',1)<f['confidence']):
+            reasons.append('Small / low-confidence face'); continue
+        if 'box_norm' in o:
+            x,y,X,Y=o['box_norm']; cx=(x+X)/2;cy=(y+Y)/2
+            if any(a<=cx<=c and b<=cy<=d for a,b,c,d in f.get('regions',[])):
+                reasons.append('Excluded screen region');continue
+        active.append(o)
+    if f.get('background'):
+        segments=intervals([o['time'] for o in active],data['duration'],data['sample_interval'])
+        keep=[(a,b) for a,b in segments if b-a+1e-5>=f['min_duration']]
+        old=len(active); active=[o for o in active if any(a-.001<=o['time']<=b+.001 for a,b in keep)]
+        if len(active)<old: reasons.append('Short appearance')
+    return active, sorted(set(reasons))
+
+def diverse_refs(obs,limit=15):
+    out=[]
+    for o in sorted(obs,key=lambda o:o['quality'],reverse=True):
+        if any(abs(o['time']-p['time'])<1.5 or ('signature' in o and 'signature' in p and np.mean(abs(np.asarray(o['signature'],float)-np.asarray(p['signature'],float)))<5) for p in out): continue
+        out.append(o)
+        if len(out)>=limit: break
+    return [o['image'] for o in out]
+

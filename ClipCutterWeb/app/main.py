@@ -60,10 +60,6 @@ def create_app():
     async def extractor(request: Request, principal: Principal = Depends(current_principal)):
         return studio(request, principal, "extractor", "Clip Extractor", "Extract clips from source videos.")
 
-    @app.get("/studio/analyzer")
-    async def analyzer(request: Request, principal: Principal = Depends(current_principal)):
-        return studio(request, principal, "analyzer", "Person Analyzer", "Analyze and group people in source videos.")
-
     @app.get("/studio/gpu-config")
     async def gpu_config(request: Request, principal: Principal = Depends(admin_principal)):
         return studio(request, principal, "gpu", "GPU Config", "Configure the dedicated ClipCutter GPU worker.")

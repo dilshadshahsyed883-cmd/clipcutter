@@ -31,6 +31,7 @@ def capabilities(_:Principal=Depends(current_principal)):
 
 @router.post("/requests",dependencies=[Depends(require_csrf)],status_code=201)
 def create(req:JobRequest,s:Store=Depends(store)):
+    if req.settings.kind=="analyzer": raise HTTPException(410,"Person Analyzer is archived")
     if req.settings.reference_uploads: raise HTTPException(422,"Use the reference upload endpoint")
     return s.create(req)
 
@@ -41,6 +42,8 @@ def upload(payload:str=Form(...),images:list[UploadFile]=File(default=[]),s:Stor
     except ValueError:raise HTTPException(422,"Invalid upload payload") from None
     if isinstance(data,dict) and data.get("library_action"):
         return lib.upload_action(s,data,images)
+    if isinstance(data,dict) and isinstance(data.get("settings"),dict) and data["settings"].get("kind")=="analyzer":
+        raise HTTPException(410,"Person Analyzer is archived")
     return create_uploaded(s,payload,images)
 
 @router.get("/identities")

@@ -34,12 +34,13 @@ class DashboardTests(unittest.TestCase):
         with patch("app.modules.dashboard.routes.system_dashboard_snapshot", return_value=fixture):
             self.assertEqual(self.client.get("/api/v1/dashboard/system").json(), fixture)
 
-    def test_two_studio_tabs(self):
+    def test_analyzer_hidden_from_studio_navigation(self):
         self._signed_in()
-        for path in ("/studio/extractor", "/studio/analyzer"):
+        for path in ("/studio/extractor",):
             page = self.client.get(path)
             self.assertEqual(page.status_code, 200)
             self.assertIn("Clip Extractor", page.text)
-            self.assertIn("Person Analyzer", page.text)
+            self.assertNotIn('href="/studio/analyzer"', page.text)
             self.assertIn("Save Request" if path.endswith("/extractor") else "Save Analysis", page.text)
+        self.assertEqual(self.client.get("/studio/analyzer").status_code, 404)
         self.assertEqual(self.client.get("/concat/production").status_code, 404)

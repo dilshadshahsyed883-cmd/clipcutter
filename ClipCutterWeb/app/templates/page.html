@@ -16,7 +16,6 @@
 <h1 class="visually-hidden">ClipCutter Studio</h1>
 <nav class="studio-tabs" aria-label="ClipCutter Studio modules">
   <a href="/studio/extractor" {% if page.key == 'extractor' %}class="active" aria-current="page"{% endif %}>Clip Extractor</a>
-  <a href="/studio/analyzer" {% if page.key == 'analyzer' %}class="active" aria-current="page"{% endif %}>Person Analyzer</a>
   {% if principal.is_admin %}<a href="/studio/gpu-config" {% if page.key == 'gpu' %}class="active" aria-current="page"{% endif %}>GPU Config</a>{% endif %}
 </nav>
 {% if page.key == "gpu" %}{% include "gpu.html" %}{% else %}{% include "studio.html" %}{% endif %}
