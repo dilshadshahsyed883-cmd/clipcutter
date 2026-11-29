@@ -82,9 +82,9 @@ class StudioWebTests(unittest.TestCase):
         self.assertEqual(self._post(API+"/requests",csrf,request()).json()["id"],jid)
         changed=request();changed["settings"]["threshold"]=.6
         self.assertEqual(self._post(API+"/requests",csrf,changed).status_code,409)
-        self.assertEqual(self._post(API+"/requests",csrf,request("analyzer","b"*32)).status_code,201)
+        self.assertEqual(self._post(API+"/requests",csrf,request("analyzer","b"*32)).status_code,410)
         self.assertEqual(len(self.client.get(API+"/requests?kind=extractor").json()["requests"]),1)
-        self.assertEqual(len(self.client.get(API+"/requests?kind=analyzer").json()["requests"]),1)
+        self.assertEqual(len(self.client.get(API+"/requests?kind=analyzer").json()["requests"]),0)
         self.assertEqual(self.client.get(API+"/requests/"+jid+"/outputs").json(),{"outputs":[]})
         self.assertEqual(self.client.get(API+"/requests/"+jid+"/outputs/clip.mp4").status_code,404)
         self.assertFalse(self.client.get(API+"/capabilities").json()["worker_dispatch"])
