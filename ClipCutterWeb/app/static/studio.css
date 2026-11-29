@@ -86,3 +86,16 @@
 #studio .studio-person-thumb{width:88px;height:88px;object-fit:contain;background:#e2e8f0;border-radius:7px}
 #studio .studio-person-timeline{position:relative;height:16px;background:#e2e8f0;border-radius:4px;overflow:hidden;width:100%}
 #studio .studio-person-timeline span{position:absolute;top:0;bottom:0;background:#4f46e5}
+
+/* Compact GPU configuration launcher and native modal settings. */
+#studio .gpu-settings-bar{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:8px}
+#studio .gpu-settings-bar button{width:100%;min-width:0;white-space:normal}
+#studio .studio-settings-dialog{box-sizing:border-box;width:min(760px,94vw);max-height:86vh;overflow:auto;border:1px solid #cbd5e1;border-radius:14px;padding:20px;color:#111827;background:#fff;box-shadow:0 20px 60px #0f172a35}
+#studio .studio-settings-dialog::backdrop{background:#11182780}
+#studio .studio-settings-dialog .studio-grid{grid-template-columns:repeat(2,minmax(0,1fr))}
+#studio .studio-settings-dialog fieldset{border:0;padding:0;margin:0;min-width:0}
+#studio .studio-settings-dialog h2{margin:0}
+#studio .studio-settings-dialog .studio-heading{margin-bottom:14px}
+#studio #gpu-proxy{width:min(900px,94vw)}
+@media(max-width:900px){#studio .gpu-settings-bar{grid-template-columns:repeat(2,minmax(0,1fr))}}
+@media(max-width:480px){#studio .gpu-settings-bar,#studio .studio-settings-dialog .studio-grid{grid-template-columns:minmax(0,1fr)!important}}
