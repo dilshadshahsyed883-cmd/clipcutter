@@ -9,6 +9,7 @@ from pydantic import ValidationError
 from app.main import create_app
 from app.modules.studio.contracts import JobRequest
 from app.modules.studio.store import Store
+from app.modules.studio.defaults import DefaultsStore, ExtractorDefaults, fixed_request
 import test_admin_security
 
 FILE="https://drive.google.com/file/d/abcdef123456789/view"
@@ -37,6 +38,30 @@ class ContractTests(unittest.TestCase):
         with self.assertRaises(ValidationError):JobRequest.model_validate(p)
         p=request();p["owner"]="other"
         with self.assertRaises(ValidationError):JobRequest.model_validate(p)
+
+class SimplifiedExtractorTests(unittest.TestCase):
+    def test_owner_defaults_persist_and_reset(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root=Path(tmp).resolve()
+            owner=DefaultsStore(Store("owner",root))
+            self.assertEqual(owner.get(),ExtractorDefaults())
+            value=ExtractorDefaults(output_folder=FOLDER,reference_mode="drive",mode="manual",threshold=.65,scan_quality="thorough")
+            owner.save(value)
+            self.assertEqual(DefaultsStore(Store("owner",root)).get(),value)
+            self.assertEqual(DefaultsStore(Store("another",root)).get(),ExtractorDefaults())
+            owner.save(ExtractorDefaults())
+            self.assertEqual(owner.get(),ExtractorDefaults())
+            with self.assertRaises(ValidationError):ExtractorDefaults(output_folder=FILE)
+
+    def test_fixed_settings_and_youtube_exception(self):
+        p=request()
+        p["settings"].update(gpu_clip_extraction=True,cut_mode="copy",stitched=True,include_audio=False,quality=75,max_short_side=720,framing="dynamic")
+        original=JobRequest.model_validate(p)
+        settings=fixed_request(original).settings
+        self.assertEqual((settings.gpu_clip_extraction,settings.cut_mode,settings.stitched,settings.include_audio,settings.quality,settings.max_short_side,settings.framing,settings.minimum_ms,settings.maximum_ms),(False,"accurate",False,True,100,0,"whole",None,None))
+        self.assertTrue(original.settings.gpu_clip_extraction)
+        p["input"].update(source="https://www.youtube.com/watch?v=NMeVJDrpQO8",source_kind="youtube")
+        self.assertFalse(fixed_request(JobRequest.model_validate(p)).settings.include_audio)
 
 class LedgerTests(unittest.TestCase):
     def test_persistence_and_verified_receipt(self):
@@ -69,6 +94,23 @@ class StudioWebTests(unittest.TestCase):
     _login=test_admin_security.LocalAdminSecurityTests._login
     _signed_in=test_admin_security.LocalAdminSecurityTests._signed_in
     _post=test_admin_security.LocalAdminSecurityTests._post
+
+    def test_simple_page_and_fixed_submission(self):
+        csrf=self._signed_in()
+        html=self.client.get("/studio/extractor").text
+        self.assertNotIn('data-view="queue"',html)
+        self.assertIn('id="studio-queue"',html)
+        self.assertIn('data-view="results"',html)
+        for name in ("gpu_clip_extraction","cut_mode","stitched","include_audio","quality","max_short_side","framing"):
+            self.assertNotIn('name="'+name+'"',html)
+        p=request()
+        p["settings"].update(gpu_clip_extraction=True,quality=70,include_audio=False)
+        response=self._post(API+"/requests",csrf,p)
+        self.assertEqual(response.status_code,201,response.text)
+        settings=response.json()["settings"]
+        self.assertFalse(settings["gpu_clip_extraction"])
+        self.assertEqual(settings["quality"],100)
+        self.assertTrue(settings["include_audio"])
 
     def test_admission_security_and_cancel(self):
         self.assertEqual(self.client.get(API+"/requests?kind=extractor").status_code,401)
