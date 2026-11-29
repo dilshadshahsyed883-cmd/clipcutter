@@ -35,6 +35,8 @@ class DashboardTests(unittest.TestCase):
             self.assertEqual(self.client.get("/api/v1/dashboard/system").json(), fixture)
 
     def test_analyzer_hidden_from_studio_navigation(self):
+        # Match the installed deployment helper's anonymous access gate.
+        self.assertEqual(self.client.get("/studio/analyzer").status_code, 401)
         self._signed_in()
         for path in ("/studio/extractor",):
             page = self.client.get(path)
