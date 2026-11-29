@@ -1,5 +1,5 @@
 from fastapi import APIRouter, Depends, HTTPException, File, Form, UploadFile
-from fastapi.responses import FileResponse, PlainTextResponse, JSONResponse
+from fastapi.responses import FileResponse, PlainTextResponse, JSONResponse, Response
 from .performance import report
 from starlette.background import BackgroundTask
 from . import identity_library as lib, output_names as names
@@ -13,7 +13,7 @@ from .intake import Bridge
 from .scheduler import Control
 from .lifecycle import LifecycleError
 from . import youtube
-from .review import Approval, get_review, approve, source_preview
+from .review import Approval, get_review, approve, source_preview, original_scan
 from .uploads import create_uploaded, discard_uploads
 from .person_extract import PersonExtraction, queue_person
 
@@ -162,6 +162,12 @@ def manage_outputs(job:str,data:names.Change,s:Store=Depends(store)):return name
 def zip_outputs(job:str,data:lib.Selection,s:Store=Depends(store)):
     path=names.make_zip(s,job,data.ids)
     return FileResponse(path,media_type="application/zip",filename="clips-"+job[:8]+".zip",background=BackgroundTask(path.unlink,missing_ok=True))
+
+@router.get("/requests/{job}/gpu-scan-json")
+def gpu_scan_json(job:str,s:Store=Depends(store)):
+    return Response(original_scan(s,job),media_type="application/json",headers={
+        "Content-Disposition":'attachment; filename="gpu-scan-'+job[:8]+'.json"',
+        "Cache-Control":"private, no-store","X-Content-Type-Options":"nosniff"})
 
 @router.get("/requests/{job}/output-manifest")
 def output_manifest(job:str,s:Store=Depends(store)):
