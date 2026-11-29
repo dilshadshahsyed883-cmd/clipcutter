@@ -18,7 +18,7 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_valida
 from app.auth import Principal, admin_principal
 from app.modules.admin.security import require_csrf
 from .store import Store
-from .proxy import ProxyStore, Profile, Selection
+from .proxy import ProxyStore, Profile
 from .defaults import DefaultsStore, ExtractorDefaults
 
 SALAD_API = "https://api.salad.com/api/public"
@@ -256,12 +256,13 @@ async def save_youtube_proxy(request:Request,s:GPUStore=Depends(gpu_store)):
         raise HTTPException(422,"Invalid proxy profile; check host, port and credentials") from None
     return ProxyStore(s.store).save(value)
 
-@router.post("/youtube-proxy/selection",dependencies=[Depends(require_csrf)])
-async def select_youtube_proxy(request:Request,s:GPUStore=Depends(gpu_store)):
-    try:value=Selection.model_validate(await request.json())
-    except (ValidationError,ValueError,TypeError):
-        raise HTTPException(422,"Invalid proxy selection") from None
-    return ProxyStore(s.store).select(value)
+@router.post("/youtube-proxy/profiles/{pid}/activate",dependencies=[Depends(require_csrf)])
+def activate_youtube_proxy(pid:str,s:GPUStore=Depends(gpu_store)):
+    return ProxyStore(s.store).activate(pid)
+
+@router.post("/youtube-proxy/profiles/{pid}/test",dependencies=[Depends(require_csrf)])
+def test_youtube_proxy(pid:str,s:GPUStore=Depends(gpu_store)):
+    return ProxyStore(s.store).test(pid)
 
 @router.delete("/youtube-proxy/profiles/{pid}",dependencies=[Depends(require_csrf)])
 def delete_youtube_proxy(pid:str,s:GPUStore=Depends(gpu_store)):

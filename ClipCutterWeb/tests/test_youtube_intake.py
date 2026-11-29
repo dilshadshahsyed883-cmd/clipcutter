@@ -10,7 +10,7 @@ from app.modules.studio.contracts import JobRequest, youtube_link
 from app.modules.studio.intake import stage
 from app.modules.studio.store import Store
 from app.modules.studio import youtube
-from app.modules.studio.proxy import ProxyStore, Profile, Selection
+from app.modules.studio.proxy import ProxyStore, Profile
 
 URL="https://www.youtube.com/watch?v=NMeVJDrpQO8"
 
@@ -36,6 +36,7 @@ class YoutubeTests(unittest.TestCase):
         self.assertIn("bv[height<=1080][ext=mp4]",args)
         self.assertEqual(args[-2:],["--",URL])
         self.assertNotIn("--cookies-from-browser",args)
+        self.assertNotIn("--cookies",args)
 
     def test_stage_and_failure(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -69,12 +70,15 @@ class YoutubeTests(unittest.TestCase):
             state=proxy.save(Profile.model_validate(profile))
             primary=state["profiles"][0]["id"]
             self.assertNotIn("p@ss",str(state))
-            self.assertEqual(youtube.download_routes(store),[""])
+            self.assertEqual(youtube.download_routes(store),["http://a%3Ab:p%40ss@proxy.example:8080"])
             state=proxy.save(Profile.model_validate({**profile,"name":"fallback","host":"fallback.example"}))
             fallback=next(p["id"] for p in state["profiles"] if p["name"]=="fallback")
-            proxy.select(Selection(enabled=True,primary_id=primary,fallback_id=fallback))
-            self.assertEqual(youtube.download_routes(store),["http://a%3Ab:p%40ss@proxy.example:8080","http://a%3Ab:p%40ss@fallback.example:8080"])
-            self.assertEqual(youtube.download_routes(Store("another",root)),[""])
+            self.assertEqual(state["active_id"],primary)
+            proxy.activate(fallback)
+            self.assertEqual(youtube.download_routes(store),["http://a%3Ab:p%40ss@fallback.example:8080"])
+            with self.assertRaisesRegex(RuntimeError,"No active YouTube proxy"):
+                youtube.download_routes(Store("another",root))
+            proxy.activate(primary)
             config=youtube.attempt_config(root,youtube.download_routes(store)[0])
             self.assertEqual(config.stat().st_mode & 0o777,0o600)
             args=youtube.command(URL,root,1000,"tv,web_safari",config)
@@ -83,8 +87,22 @@ class YoutubeTests(unittest.TestCase):
             self.assertIn("bv[height<=1080][ext=mp4]",args)
             proxy.save(Profile.model_validate({**profile,"id":primary,"password":""}))
             self.assertIn("p%40ss",youtube.download_routes(store)[0])
-            proxy.delete(primary)
-            self.assertEqual(youtube.download_routes(store),[""])
+            self.assertEqual(proxy.delete(primary)["active_id"],fallback)
+            proxy.delete(fallback)
+            with self.assertRaisesRegex(RuntimeError,"No active YouTube proxy"):
+                youtube.download_routes(store)
+
+    def test_proxy_exit_ip(self):
+        import httpx
+        with tempfile.TemporaryDirectory() as td:
+            proxy=ProxyStore(Store("owner",Path(td)))
+            state=proxy.save(Profile(name="Test",host="proxy.example",port=8080,username="user",password="secret"))
+            pid=state["active_id"]
+            client=httpx.Client(transport=httpx.MockTransport(lambda req:httpx.Response(200,text="8.8.8.8")))
+            with patch("app.modules.studio.proxy.httpx.Client",return_value=client) as factory:
+                self.assertEqual(proxy.test(pid),{"ok":True,"exit_ip":"8.8.8.8"})
+                self.assertEqual(factory.call_args.kwargs["proxy"],"http://user:secret@proxy.example:8080")
+                self.assertFalse(factory.call_args.kwargs["trust_env"])
 
     def test_bounded_fallback_and_fatal_errors(self):
         self.assertEqual(list(youtube.playback_attempts(["a","b"])),[
@@ -98,7 +116,7 @@ class YoutubeTests(unittest.TestCase):
 
     def test_download_attempts_and_verification(self):
         cases=[
-            ([b"Tunnel connection failed: 503",None],["default","default"],None),
+            ([b"Tunnel connection failed: 503"],["default"],"proxy connection failed"),
             ([b"Sign in to confirm",None],["default","tv,web_safari"],None),
             ([b"HTTP Error 429"],["default"],"rate limited"),
         ]
@@ -107,10 +125,18 @@ class YoutubeTests(unittest.TestCase):
                 root=Path(td)
                 store=Store("owner",root)
                 target=root/"source.mp4"
+                proxy=ProxyStore(store)
+                proxy.save(Profile(name="Test",host="proxy.example",port=8080,username="user",password="secret"))
                 calls=[]
                 def spawn(args,**kwargs):
                     client=args[args.index("--extractor-args")+1].split("=")[1] if "--extractor-args" in args else "default"
                     calls.append(client)
+                    for key in ("HTTP_PROXY","HTTPS_PROXY","ALL_PROXY","http_proxy","https_proxy","all_proxy"):
+                        self.assertEqual(kwargs["env"][key],"http://user:secret@proxy.example:8080")
+                    self.assertEqual(kwargs["env"]["NO_PROXY"],"")
+                    self.assertNotIn("--cookies",args)
+                    self.assertNotIn("secret"," ".join(args))
+                    self.assertIn("--proxy",Path(args[args.index("--config-locations")+1]).read_text())
                     error=errors[len(calls)-1]
                     proc=MagicMock()
                     proc.poll.return_value=0 if error is None else 1
@@ -121,8 +147,6 @@ class YoutubeTests(unittest.TestCase):
                         Path(args[args.index("-o")+1].replace("%(ext)s","mp4")).write_bytes(b"video")
                     return proc
                 with patch.object(youtube,"available",return_value=True), \
-                     patch.object(youtube,"cookie_bytes",return_value=b"private"), \
-                     patch.object(youtube,"download_routes",return_value=["primary","fallback"]), \
                      patch.object(youtube,"safe_dir",return_value=root), \
                      patch.object(youtube.shutil,"disk_usage",return_value=MagicMock(free=20_000_000_000)), \
                      patch.object(youtube.subprocess,"Popen",side_effect=spawn), \

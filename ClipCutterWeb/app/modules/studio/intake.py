@@ -193,8 +193,8 @@ def stage(store, jid, bridge=None):
                     part.unlink(missing_ok=True)
                     return bridge.request("download",{"row":row,"kind":k},part,k,JOB_LIMIT-total)
                 if k=="youtube":
-                    store.intake_progress(jid,None,"Downloading YouTube video (1080p maximum, no audio)")
-                    meta=youtube.download(store,job["input"]["source"],part,JOB_LIMIT-total,progress=lambda size:store.intake_progress(jid,None,f"Downloading YouTube video · {size/1024**2:.1f} MiB received"))
+                    store.intake_progress(jid,None,"Downloading YouTube via active proxy (1080p maximum, no audio)")
+                    meta=youtube.download(store,job["input"]["source"],part,JOB_LIMIT-total,progress=lambda size:store.intake_progress(jid,None,f"Downloading YouTube via active proxy · {size/1024**2:.1f} MiB received"))
                 else:
                     meta=retry(download)
                 suffix=Path(meta["name"]).suffix.lower()

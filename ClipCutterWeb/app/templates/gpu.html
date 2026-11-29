@@ -46,28 +46,23 @@
     </form>
   </section>
   <section class="content-card studio-card">
-    <h2>YouTube Download Proxy</h2>
-    <p class="studio-note">Applies to YouTube intake on VPS only. A disabled proxy uses the direct connection. Saved passwords are never displayed.</p>
+    <div class="studio-heading"><h2>YouTube Download Proxy</h2><span id="proxy-active-status" class="studio-note">Loading…</span></div>
+    <p class="studio-note">YouTube always uses the active proxy. Drive and GPU traffic remain direct.</p>
     <fieldset id="proxy-fields" disabled style="border:0;padding:0;margin:0;min-width:0">
       <form id="proxy-profile-form">
-        <div class="studio-grid">
-          <label>Profile<select id="proxy-edit"><option value="">Add new profile</option></select></label>
-          <label>Profile name<input name="name" required maxlength="80"></label>
-          <label>Proxy host / IP<input name="host" required maxlength="253" placeholder="proxy.example.com"></label>
+        <h3 id="proxy-form-title">Add Proxy Profile</h3>
+        <div class="studio-grid" style="grid-template-columns:repeat(2,minmax(0,1fr))">
+          <label>Profile name<input name="name" required maxlength="80" placeholder="e.g. Decodo"></label>
+          <label>Host<input name="host" required maxlength="253" placeholder="proxy.example.com"></label>
           <label>Port<input name="port" type="number" min="1" max="65535" required></label>
           <label>Username<input name="username" maxlength="255" autocomplete="off"></label>
-          <label>Password<input name="password" type="password" maxlength="512" autocomplete="new-password" placeholder="Blank retains saved password"></label>
+          <label>Password<input name="password" type="password" maxlength="512" autocomplete="new-password" placeholder="Optional password"></label>
+          <div class="studio-actions" style="align-self:end;justify-content:flex-end"><button type="button" id="proxy-cancel" class="studio-secondary" hidden>Cancel Edit</button><button type="submit">Save Profile</button></div>
         </div>
-        <div class="studio-actions"><button type="submit">Save Proxy Profile</button><button type="button" class="studio-danger" id="proxy-delete" disabled>Delete Profile</button></div>
       </form>
-      <form id="proxy-selection-form">
-        <div class="studio-grid">
-          <label>Proxy mode<select name="enabled"><option value="false">Disabled (direct)</option><option value="true">Enabled</option></select></label>
-          <label>Primary proxy<select name="primary_id"><option value="">Select profile</option></select></label>
-          <label>Fallback proxy<select name="fallback_id"><option value="">None</option></select></label>
-        </div>
-        <div class="studio-actions"><button type="submit">Save Proxy Settings</button><span id="proxy-status" role="status"></span></div>
-      </form>
+      <h3>Proxy Profiles</h3>
+      <div class="studio-table-wrap"><table class="studio-table"><thead><tr><th>Profile</th><th>Status</th><th>Username</th><th>Actions</th></tr></thead><tbody id="proxy-profiles"></tbody></table></div>
+      <p id="proxy-status" role="status" class="studio-note"></p>
     </fieldset>
   </section>
   <section class="content-card studio-card">
@@ -84,4 +79,4 @@
     <form class="studio-actions" method="get" action="/api/v1/studio/performance-report"><label for="report-hours">Performance report</label><select id="report-hours" name="hours"><option value="1">Last hour</option><option value="24" selected>Last 24 hours</option><option value="168">Last 7 days</option></select><button type="submit" class="studio-secondary">Download Report</button></form>
   </section>
 </div>
-<script defer src="/static/gpu.js?v=20261129-simple-1"></script>
+<script defer src="/static/gpu.js?v=20261129-active-proxy-1"></script>
