@@ -82,13 +82,16 @@ def listing(kind:Literal["extractor","analyzer"],s:Store=Depends(store)):
     rows=s.list(kind)
     with s.connect() as c:
         snapshots={r["job_id"]:dict(r) for r in c.execute("SELECT job_id,identity_id,label FROM request_identities")}
+        scan_ids={r[0] for r in c.execute("SELECT job_id FROM gpu_scan_history")} if c.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='gpu_scan_history'").fetchone() else set()
     for row in rows:
         if row["id"] in snapshots:
             x=snapshots[row["id"]];row.update(identity_id=x["identity_id"],identity_name=x["label"])
     if kind=="extractor":
         summaries=names.summaries(s,[row["id"] for row in rows if row["state"]=="completed"])
         for row in rows:
-            if row["id"] in summaries:row.update(summaries[row["id"]])
+            if row["id"] in summaries:
+                row.update(summaries[row["id"]])
+                row["gpu_scan_available"]=row["id"] in scan_ids
     return {"requests":rows,"paused":Control(s).snapshot()["paused"]}
 
 @router.post("/queue/{action}",dependencies=[Depends(require_csrf)])
