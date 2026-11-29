@@ -130,6 +130,9 @@ def approve(store,jid,approval):
         if m["action"]!="scan":raise HTTPException(409,"Not a reference scan")
         if any(x["end_ms"]>result["duration_ms"] for x in ranges):raise HTTPException(422,"Range exceeds source duration")
         settings=m["job"]["request"]["settings"]
+        saved=json.loads(job["payload"])["settings"]
+        if saved.get("gpu_clip_extraction") is False:
+            settings["cut_mode"]=saved["cut_mode"]
         options={k:settings[k] for k in ("threshold","scan_quality","stitched","include_audio","quality","max_short_side","framing","minimum_ms","maximum_ms")}
         options["mode"]=settings["cut_mode"]
         payload={"options":options,"source_sha256":m["job"]["source_sha256"],
