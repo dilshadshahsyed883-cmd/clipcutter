@@ -80,13 +80,18 @@ class GPUWebTests(unittest.TestCase):
         self.assertEqual(saved.status_code,200,saved.text)
         self.assertNotIn(profile["password"],saved.text)
         pid=saved.json()["profiles"][0]["id"]
-        selected=self._post(path+"/selection",csrf,{"enabled":True,"primary_id":pid,"fallback_id":""})
+        self.assertEqual(saved.json()["active_id"],pid)
+        selected=self._post(path+"/profiles/"+pid+"/activate",csrf)
         self.assertEqual(selected.status_code,200,selected.text)
-        self.assertEqual(self.client.get(path).json()["primary_id"],pid)
+        self.assertEqual(self.client.get(path).json()["active_id"],pid)
+        with patch("app.modules.studio.proxy.ProxyStore.test",return_value={"ok":True,"exit_ip":"8.8.8.8"}):
+            self.assertEqual(self._post(path+"/profiles/"+pid+"/test","invalid").status_code,403)
+            tested=self._post(path+"/profiles/"+pid+"/test",csrf)
+            self.assertEqual(tested.json()["exit_ip"],"8.8.8.8")
         self.assertNotIn(profile["password"],self.client.get(path).text)
         response=self.client.delete(path+"/profiles/"+pid,headers={"X-CSRF-Token":csrf,"Origin":str(self.client.base_url).rstrip("/")})
         self.assertEqual(response.status_code,200,response.text)
-        self.assertFalse(response.json()["enabled"])
+        self.assertEqual(response.json()["active_id"],"")
 
     def test_cached_status_never_calls_salad(self):
         self._signed_in()
