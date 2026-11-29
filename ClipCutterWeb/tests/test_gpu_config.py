@@ -53,6 +53,28 @@ class GPUWebTests(unittest.TestCase):
     _signed_in=test_admin_security.LocalAdminSecurityTests._signed_in
     _post=test_admin_security.LocalAdminSecurityTests._post
 
+    def test_web_proxy_management(self):
+        path=API+"/youtube-proxy"
+        self.assertEqual(self.client.get(path).status_code,401)
+        csrf=self._signed_in()
+        self.assertIn("YouTube Download Proxy",self.client.get("/studio/gpu-config").text)
+        profile={"name":"My proxy","host":"proxy.example.com","port":8080,"username":"user","password":"private-secret"}
+        self.assertEqual(self._post(path+"/profiles","invalid",profile).status_code,403)
+        bad=self._post(path+"/profiles",csrf,{**profile,"host":"127.0.0.1"})
+        self.assertEqual(bad.status_code,422)
+        self.assertNotIn(profile["password"],bad.text)
+        saved=self._post(path+"/profiles",csrf,profile)
+        self.assertEqual(saved.status_code,200,saved.text)
+        self.assertNotIn(profile["password"],saved.text)
+        pid=saved.json()["profiles"][0]["id"]
+        selected=self._post(path+"/selection",csrf,{"enabled":True,"primary_id":pid,"fallback_id":""})
+        self.assertEqual(selected.status_code,200,selected.text)
+        self.assertEqual(self.client.get(path).json()["primary_id"],pid)
+        self.assertNotIn(profile["password"],self.client.get(path).text)
+        response=self.client.delete(path+"/profiles/"+pid,headers={"X-CSRF-Token":csrf,"Origin":str(self.client.base_url).rstrip("/")})
+        self.assertEqual(response.status_code,200,response.text)
+        self.assertFalse(response.json()["enabled"])
+
     def test_cached_status_never_calls_salad(self):
         self._signed_in()
         with patch("app.modules.studio.gpu.read_status",side_effect=AssertionError("external call")):
