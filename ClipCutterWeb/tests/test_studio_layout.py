@@ -19,7 +19,7 @@ class StudioLayoutTests(unittest.TestCase):
         env=Environment(loader=FileSystemLoader(ROOT/"app/templates"))
         html=env.get_template("studio.html").render(page={"key":"extractor","title":"Clip Extractor"})
         row=html.split('studio-input-row">',1)[1].split('<div id="reference-details">',1)[0]
-        for control in ('name="source"','name="output_folder"','name="reference_mode"','id="reference-browse"','name="reference_link"'):
+        for control in ('name="source"','name="output_folder"','name="reference_mode"','id="reference-browse"','id="saved-reference"'):
             self.assertIn(control,row)
         self.assertNotIn('id="reference-preview"',row)
         css=(ROOT/"app/static/studio.css").read_text()
@@ -83,11 +83,17 @@ class StudioLayoutTests(unittest.TestCase):
     def test_identity_library_controls(self):
         env=Environment(loader=FileSystemLoader(ROOT/"app/templates"))
         html=env.get_template("studio.html").render(page={"key":"extractor","title":"Clip Extractor"})
-        for id in ("identity-dialog","identity-add","identity-rename","identity-delete-selected","identity-files","output-zip","output-identity-filter"):
+        for id in ("saved-reference","reference-files","reference-browse","reference-delete","reference-delete-confirm","output-zip","output-identity-filter"):
             self.assertIn('id="'+id+'"',html)
         self.assertNotIn('id="identity-import"',html)
         self.assertNotIn('id="identity-drive-link"',html)
-        self.assertIn("Upload Images from PC",html)
+        self.assertIn("Upload from PC",html)
+        self.assertNotIn('id="identity-dialog"',html)
+        self.assertNotIn('id="identity-add"',html)
+        js=(ROOT/"app/static/studio.js").read_text()
+        self.assertIn('library_action:"save_reference"',js)
+        self.assertIn("await loadLibrary(result.id)",js)
+        self.assertIn('api("/identity-requests","POST"',js)
         self.assertNotIn('library_action:"import"',(ROOT/"app/static/studio.js").read_text())
         self.assertNotIn('id="identity-dialog"',env.get_template("studio.html").render(page={"key":"analyzer","title":"Person Analyzer"}))
 
