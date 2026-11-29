@@ -70,6 +70,25 @@ def get_review(store,jid):
         return {"scan_sha256":a["result_sha"],"ready_for_approval":a["phase"]=="review_ready",
                 "duration_ms":result["duration_ms"],"state":result["state"],"ranges":result["ranges"]}
 
+def original_scan(store,jid):
+    """Return the exact canonical GPU result retained before export approval."""
+    with store.connect() as c:
+        job=store.row(c,jid)
+        if job["kind"]!="extractor" or job["state"]!="completed":
+            raise HTTPException(404,"Completed extraction not found")
+        exists=c.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='gpu_scan_history'").fetchone()
+        row=c.execute("SELECT result_sha,review_json FROM gpu_scan_history WHERE job_id=?",(jid,)).fetchone() if exists else None
+        if not row:raise HTTPException(404,"No original GPU scan JSON retained for this job")
+        try:
+            raw=row["review_json"].encode("utf-8")
+            result=json.loads(raw)
+            validated_scan(result,result.get("source_sha256"))
+            if not SHA.fullmatch(result.get("source_sha256","")) or canonical(result)!=raw or hashlib.sha256(raw).hexdigest()!=row["result_sha"]:
+                raise ValueError("Scan digest mismatch")
+        except (ValueError,TypeError,AttributeError,DispatchError):
+            raise HTTPException(409,"Stored GPU scan result failed verification") from None
+        return raw
+
 def source_preview(store,jid):
     """Owner-local source from a verified, review-ready scan."""
     from .intake import verify_format

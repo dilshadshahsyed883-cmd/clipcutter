@@ -343,14 +343,15 @@
        card.className="studio-job-card";card.dataset.jobId=job.id;header.className="studio-job-header";body.className="studio-job-body";body.hidden=true;body.id="output-detail-"+job.id;
        const toggle=button("",()=>{if(selected===job.id)collapseOutputJob();else showOutputs(job.id);});
        toggle.className="studio-job-toggle";toggle.setAttribute("aria-expanded","false");toggle.setAttribute("aria-controls",body.id);
-       const json=put("a","Download JSON");json.className="studio-secondary studio-job-download";json.href="/api/v1/studio/requests/"+job.id+"/output-manifest";
+       const json=put("a","Download JSON");json.className="studio-secondary studio-job-download";json.href="/api/v1/studio/requests/"+job.id+"/gpu-scan-json";json.title="Original GPU scan result (source timestamps)";
        const zip=button("Download ZIP",()=>downloadZip(job.id,true,zip));
        const remove=button("Delete",()=>deleteJob(job,remove,$("output-job-status")));remove.className="studio-danger";
        actions.className="studio-actions studio-job-actions";actions.append(json,zip,remove);header.append(toggle,actions);card.append(header,body);
-       row={card,body,toggle,zip,remove};outputJobRows.set(job.id,row);
+       row={card,body,toggle,json,zip,remove};outputJobRows.set(job.id,row);
      }
      const label=(job.identity_name?job.identity_name+" · ":"Job ")+job.id.slice(0,8)+" · "+(job.clip_count??0)+" clips"+(Number.isFinite(job.clip_duration_ms)?" · "+(job.clip_duration_ms/1000).toFixed(2)+" s":"");
      if(row.toggle.textContent!==label)row.toggle.textContent=label;
+     if(job.gpu_scan_available){row.json.href="/api/v1/studio/requests/"+job.id+"/gpu-scan-json";row.json.removeAttribute("aria-disabled");row.json.title="Original GPU scan result (source timestamps)";}else{row.json.removeAttribute("href");row.json.setAttribute("aria-disabled","true");row.json.title="No retained GPU scan for this job";}
      row.remove.disabled=deleting.has(job.id)||Boolean(job.gpu_command)||Boolean(job.gpu_phase&&!["acknowledged","failed_clean","cancelled_clean","vps_failed","vps_cancelled"].includes(job.gpu_phase));
      // Append only when order changes; never detach an expanded playing video during polling.
      const at=root.children[index];

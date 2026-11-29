@@ -1,5 +1,5 @@
 from fastapi import APIRouter, Depends, HTTPException, File, Form, UploadFile
-from fastapi.responses import FileResponse, PlainTextResponse, JSONResponse
+from fastapi.responses import FileResponse, PlainTextResponse, JSONResponse, Response
 from .performance import report
 from starlette.background import BackgroundTask
 from . import identity_library as lib, output_names as names
@@ -13,7 +13,7 @@ from .intake import Bridge
 from .scheduler import Control
 from .lifecycle import LifecycleError
 from . import youtube
-from .review import Approval, get_review, approve, source_preview
+from .review import Approval, get_review, approve, source_preview, original_scan
 from .uploads import create_uploaded, discard_uploads
 from .person_extract import PersonExtraction, queue_person
 
@@ -82,13 +82,16 @@ def listing(kind:Literal["extractor","analyzer"],s:Store=Depends(store)):
     rows=s.list(kind)
     with s.connect() as c:
         snapshots={r["job_id"]:dict(r) for r in c.execute("SELECT job_id,identity_id,label FROM request_identities")}
+        scan_ids={r[0] for r in c.execute("SELECT job_id FROM gpu_scan_history")} if c.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='gpu_scan_history'").fetchone() else set()
     for row in rows:
         if row["id"] in snapshots:
             x=snapshots[row["id"]];row.update(identity_id=x["identity_id"],identity_name=x["label"])
     if kind=="extractor":
         summaries=names.summaries(s,[row["id"] for row in rows if row["state"]=="completed"])
         for row in rows:
-            if row["id"] in summaries:row.update(summaries[row["id"]])
+            if row["id"] in summaries:
+                row.update(summaries[row["id"]])
+                row["gpu_scan_available"]=row["id"] in scan_ids
     return {"requests":rows,"paused":Control(s).snapshot()["paused"]}
 
 @router.post("/queue/{action}",dependencies=[Depends(require_csrf)])
@@ -162,6 +165,12 @@ def manage_outputs(job:str,data:names.Change,s:Store=Depends(store)):return name
 def zip_outputs(job:str,data:lib.Selection,s:Store=Depends(store)):
     path=names.make_zip(s,job,data.ids)
     return FileResponse(path,media_type="application/zip",filename="clips-"+job[:8]+".zip",background=BackgroundTask(path.unlink,missing_ok=True))
+
+@router.get("/requests/{job}/gpu-scan-json")
+def gpu_scan_json(job:str,s:Store=Depends(store)):
+    return Response(original_scan(s,job),media_type="application/json",headers={
+        "Content-Disposition":'attachment; filename="gpu-scan-'+job[:8]+'.json"',
+        "Cache-Control":"private, no-store","X-Content-Type-Options":"nosniff"})
 
 @router.get("/requests/{job}/output-manifest")
 def output_manifest(job:str,s:Store=Depends(store)):
