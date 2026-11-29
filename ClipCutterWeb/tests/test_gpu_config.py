@@ -62,10 +62,11 @@ class GPUWebTests(unittest.TestCase):
         for path in ("/studio/gpu-config",API+"/config",API+"/status"):
             self.assertEqual(self.client.get(path).status_code,401)
         csrf=self._signed_in()
-        for path in ("/studio/extractor","/studio/analyzer","/studio/gpu-config"):
+        for path in ("/studio/extractor","/studio/gpu-config"):
             response=self.client.get(path)
             self.assertEqual(response.status_code,200)
             self.assertIn("GPU Config",response.text)
+        self.assertEqual(self.client.get("/studio/analyzer").status_code,404)
         self.assertIn("Save Automation Settings",self.client.get("/studio/gpu-config").text)
         data={"auto_start":True,"image_pull_threshold":12,"salad_organization":"org","salad_project":"proj","salad_container_group":"clip-group","salad_key":"secret-"+"x"*32,"worker_key":"worker-"+"y"*32}
         self.assertEqual(self._post(API+"/config","invalid",data).status_code,403)
