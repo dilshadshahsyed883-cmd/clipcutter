@@ -19,6 +19,7 @@ from app.auth import Principal, admin_principal
 from app.modules.admin.security import require_csrf
 from .store import Store
 from .proxy import ProxyStore, Profile, Selection
+from .defaults import DefaultsStore, ExtractorDefaults
 
 SALAD_API = "https://api.salad.com/api/public"
 IDLE_SECONDS = 60
@@ -235,6 +236,14 @@ async def save_config(request:Request, s:GPUStore=Depends(gpu_store)):
     except (ValidationError, ValueError, TypeError):
         raise HTTPException(422, "Invalid GPU configuration; check identifiers, credentials and automation ranges") from None
     return s.save(value)
+
+@router.get("/extractor-defaults")
+def get_extractor_defaults(s:GPUStore=Depends(gpu_store)):
+    return DefaultsStore(s.store).get()
+
+@router.post("/extractor-defaults",dependencies=[Depends(require_csrf)])
+def save_extractor_defaults(value:ExtractorDefaults,s:GPUStore=Depends(gpu_store)):
+    return DefaultsStore(s.store).save(value)
 
 @router.get("/youtube-proxy")
 def get_youtube_proxy(s:GPUStore=Depends(gpu_store)):
