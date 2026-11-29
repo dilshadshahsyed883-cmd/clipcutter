@@ -1,5 +1,7 @@
 name: ClipCutter Web source tests
 on:
+  push:
+    branches: [main]
   pull_request:
     paths:
       - 'ClipCutterWeb/**'

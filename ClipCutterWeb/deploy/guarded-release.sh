@@ -60,7 +60,7 @@ DIGEST="$(sha256sum "$WORK/web.tar" | awk '{print $1}')"
 mkdir "$WORK/web"
 tar -xf "$WORK/web.tar" -C "$WORK/web" --no-same-owner
 SRC="$WORK/web"
-for f in run.py requirements.txt deploy/clipcutter-web.service deploy/guarded-release.sh deploy/check-env.py deploy/init-local-admin.py; do
+for f in run.py requirements.txt deploy/clipcutter-web.service deploy/guarded-release.sh deploy/check-env.py deploy/init-local-admin.py deploy/verify-ci.py; do
   [[ -f "$SRC/$f" ]] || fail "Missing release file $f"
 done
 bash -n "$SRC/deploy/guarded-release.sh"
@@ -117,24 +117,55 @@ else
 fi
 echo "PREFLIGHT=PASS SHA=$SHA ARCHIVE_SHA256=$DIGEST"
 if [[ "$MODE" == preflight ]]; then DONE=1; exit 0; fi
+# The exact merged main commit must have passed the trusted push workflow.
+curl -fsS --proto '=https' --connect-timeout 10 --max-time 25 \
+  -H 'Accept: application/vnd.github+json' \
+  "https://api.github.com/repos/dilshadshahsyed883-cmd/clipcutter/actions/workflows/clipcutter-web-source.yml/runs?branch=main&event=push&head_sha=$SHA&per_page=20" \
+  | python3 "$SRC/deploy/verify-ci.py" "$SHA"
 STAGE="$ROOT/releases/$SHA"
 [[ ! -e "$STAGE" && ! -L "$STAGE" ]] || fail 'Candidate already exists; inspect rather than overwrite'
 install -d -o root -g root -m 0755 "$STAGE"
 tar -xf "$WORK/web.tar" -C "$STAGE" --no-same-owner
 find "$STAGE" -type d -exec chmod 0755 {} +
 find "$STAGE" -type f -exec chmod 0644 {} +
-# Install only in this release-specific virtual environment; never into system Python.
-install -d -o "$USER_NAME" -g "$(id -gn "$USER_NAME")" -m 0755 "$STAGE/.venv"
-runuser -u "$USER_NAME" -- env -i PATH=/usr/bin:/bin HOME="$DATA" bash -c 'umask 022; exec python3 -m venv "$1"' _ "$STAGE/.venv"
-runuser -u "$USER_NAME" -- env -i PATH=/usr/bin:/bin HOME="$DATA" bash -c 'umask 022; exec "$1/bin/python" -m pip install --disable-pip-version-check --no-cache-dir -r "$2"' _ "$STAGE/.venv" "$STAGE/requirements.txt"
-chown -hR root:root "$STAGE/.venv"
-# Keep root-owned runtime readable/executable by the unprivileged service.
-chmod -R go-w "$STAGE/.venv"
-# Tests use disposable configuration, never the live environment. No EXE/CI build.
+# Reuse immutable dependency runtimes by requirements and host Python identity.
+# Never depend on a prior release directory (rollback and retention stay independent).
+RUNTIMES="$ROOT/runtimes"
+safe_dir "$RUNTIMES" root 755
+RUNTIME_KEY="$(
+  {
+    sha256sum "$STAGE/requirements.txt" | awk '{print $1}'
+    python3 -VV
+    sha256sum "$(readlink -f "$(command -v python3)")" | awk '{print $1}'
+    uname -m
+    cat /etc/os-release
+  } | sha256sum | awk '{print $1}'
+)"
+RUNTIME="$RUNTIMES/$RUNTIME_KEY"
+if [[ -e "$RUNTIME" || -L "$RUNTIME" ]]; then
+  [[ -d "$RUNTIME" && ! -L "$RUNTIME" && "$(stat -c '%U:%a' "$RUNTIME")" == root:755 ]] || fail 'Unsafe cached runtime'
+  [[ -f "$RUNTIME/.verified" && ! -L "$RUNTIME/.verified" && "$(stat -c '%U:%a' "$RUNTIME/.verified")" == root:644 && "$(cat "$RUNTIME/.verified")" == "$RUNTIME_KEY" ]] || fail 'Incomplete cached runtime; inspect before retry'
+  [[ -z "$(find "$RUNTIME" -xdev ! -type l \( ! -user root -o -perm /022 \) -print -quit)" ]] || fail 'Cached runtime is writable or untrusted'
+  echo "DEPENDENCIES=REUSED"
+else
+  install -d -o "$USER_NAME" -g "$(id -gn "$USER_NAME")" -m 0755 "$RUNTIME"
+  runuser -u "$USER_NAME" -- env -i PATH=/usr/bin:/bin HOME="$DATA" bash -c 'umask 022; exec python3 -m venv "$1"' _ "$RUNTIME"
+  runuser -u "$USER_NAME" -- env -i PATH=/usr/bin:/bin HOME="$DATA" bash -c 'umask 022; exec "$1/bin/python" -m pip install --disable-pip-version-check --no-cache-dir -r "$2"' _ "$RUNTIME" "$STAGE/requirements.txt"
+  chown -hR root:root "$RUNTIME"
+  chmod -R go-w "$RUNTIME"
+  runuser -u "$USER_NAME" -- env -i PATH=/usr/bin:/bin HOME="$DATA" "$RUNTIME/bin/python" -m pip check
+  printf '%s\n' "$RUNTIME_KEY" > "$RUNTIME/.verified"
+  chmod 0644 "$RUNTIME/.verified"
+  echo "DEPENDENCIES=INSTALLED"
+fi
+ln -s "$RUNTIME" "$STAGE/.venv"
+# Small host-specific checks only; the full suite already passed in GitHub CI.
 (
   cd "$STAGE"
-  runuser -u "$USER_NAME" -- env -i PATH=/usr/bin:/bin HOME="$DATA" PYTHONDONTWRITEBYTECODE=1 "$STAGE/.venv/bin/python" -m unittest discover -s tests -v
+  runuser -u "$USER_NAME" -- env -i PATH=/usr/bin:/bin HOME="$DATA" PYTHONDONTWRITEBYTECODE=1 "$STAGE/.venv/bin/python" -m pip check
+  runuser -u "$USER_NAME" -- env -i PATH=/usr/bin:/bin HOME="$DATA" PYTHONDONTWRITEBYTECODE=1 "$STAGE/.venv/bin/python" -c 'import fastapi, uvicorn, jinja2, multipart, httpx, sqlite3'
 )
+echo "VPS_RUNTIME_SMOKE=PASS"
 [[ "$(remote_main)" == "$SHA" ]] || fail 'Main changed while testing; no promotion'
 BACKUP="$(mktemp -d "$BACKUPS/release.XXXXXXXX")"
 cp -p "$CONF/clipcutter-web.env" "$BACKUP/private-env"
