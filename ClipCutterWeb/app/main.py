@@ -1,6 +1,6 @@
 """Independent ClipCutter Web foundation."""
 from pathlib import Path
-from fastapi import Depends, FastAPI, Request
+from fastapi import Depends, FastAPI, HTTPException, Request
 from fastapi.responses import RedirectResponse
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
@@ -59,6 +59,11 @@ def create_app():
     @app.get("/studio/extractor")
     async def extractor(request: Request, principal: Principal = Depends(current_principal)):
         return studio(request, principal, "extractor", "Clip Extractor", "Extract clips from source videos.")
+
+    # Retired module: preserve the installed deployment guard authentication check.
+    @app.get("/studio/analyzer", include_in_schema=False)
+    async def retired_analyzer(_: Principal = Depends(current_principal)):
+        raise HTTPException(status_code=404, detail="Not Found")
 
     @app.get("/studio/gpu-config")
     async def gpu_config(request: Request, principal: Principal = Depends(admin_principal)):
