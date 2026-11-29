@@ -68,6 +68,34 @@ def visible(s,jid):
         out.append({**item,"id":item["name"],"name":a.get("display",item["name"]),"duration_ms":durations.get(item["name"],a.get("duration_ms"))})
     return {"outputs":out,"identity":r["label"] if r else None,"identity_id":r["identity_id"] if r else None,"editable":bool(attempt and attempt["phase"]=="acknowledged")}
 
+def summaries(s,ids):
+    """Count visible clips without opening media or fetching each job separately."""
+    if not ids:return {}
+    init(s)
+    result={i:{"clip_count":0,"clip_duration_ms":0} for i in ids}
+    placeholders=",".join("?" for _ in ids)
+    with s.connect() as c:
+        rows=c.execute("""SELECT o.job_id,COUNT(*) AS count,
+            SUM(COALESCE(d.duration_ms,a.duration_ms)) AS duration,
+            COUNT(COALESCE(d.duration_ms,a.duration_ms)) AS known
+            FROM outputs o JOIN requests r ON r.id=o.job_id
+            LEFT JOIN output_names a ON a.job_id=o.job_id AND a.original=o.name
+            LEFT JOIN output_durations d ON d.job_id=o.job_id AND d.original=o.name
+            WHERE r.owner=? AND r.state='completed' AND o.media_type='video/mp4'
+            AND COALESCE(a.deleted,0)=0 AND o.job_id IN ("""+placeholders+""") GROUP BY o.job_id""",(s.owner,*ids))
+        for r in rows:
+            result[r["job_id"]]={"clip_count":r["count"],"clip_duration_ms":r["duration"] if r["known"]==r["count"] else None}
+    return result
+
+def manifest(s,jid):
+    job=s.get(jid)
+    if job["state"]!="completed" or job["kind"]!="extractor":
+        raise HTTPException(404,"Completed extraction not found")
+    view=visible(s,jid)
+    clips=[x for x in view["outputs"] if x["media_type"]=="video/mp4"]
+    return {"schema_version":1,"job_id":jid,"identity":view.get("identity"),
+            "clip_count":len(clips),"clips":clips}
+
 def download(s,jid,name):
     row=next((x for x in visible(s,jid)["outputs"] if x["id"]==name),None)
     if not row:raise HTTPException(404,"Output not found")
