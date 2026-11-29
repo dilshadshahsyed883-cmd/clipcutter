@@ -82,7 +82,7 @@ class Extractor(Strict):
     scan_quality: Literal["rapid","balanced","thorough"]="balanced"
     ranges: list[Range]=Field(default_factory=list,max_length=1000)
     gpu_clip_extraction: bool=True
-    cut_mode: Literal["accurate","copy"]="accurate"
+    cut_mode: Literal["accurate","copy","smart"]="accurate"
     stitched: bool=False
     include_audio: bool=True
     quality: int=Field(default=100,ge=50,le=100)
@@ -97,6 +97,7 @@ class Extractor(Strict):
     def check(self):
         if (self.mode=="reference" or self.framing!="whole") and not (self.reference_link or self.reference_uploads):
             raise ValueError("Reference images required")
+        if self.cut_mode=="smart" and self.gpu_clip_extraction:raise ValueError("Smart cutting requires VPS export")
         if not self.gpu_clip_extraction and self.framing!="whole":raise ValueError("VPS extraction supports Whole picture framing only; enable GPU for person framing")
         if self.mode=="manual" and not self.ranges: raise ValueError("Manual ranges required")
         if self.mode=="reference" and self.ranges: raise ValueError("Reference scan cannot include manual ranges")
