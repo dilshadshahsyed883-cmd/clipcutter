@@ -343,7 +343,7 @@
        card.className="studio-job-card";card.dataset.jobId=job.id;header.className="studio-job-header";body.className="studio-job-body";body.hidden=true;body.id="output-detail-"+job.id;
        const toggle=button("",()=>{if(selected===job.id)collapseOutputJob();else showOutputs(job.id);});
        toggle.className="studio-job-toggle";toggle.setAttribute("aria-expanded","false");toggle.setAttribute("aria-controls",body.id);
-       const json=put("a","Download JSON");json.className="studio-secondary studio-job-download";json.href="/api/v1/studio/requests/"+job.id+"/output-manifest";
+       const json=put("a","Download JSON");json.className="studio-secondary studio-job-download";json.href="/api/v1/studio/requests/"+job.id+"/gpu-scan-json";json.title="Original GPU scan result (source timestamps)";
        const zip=button("Download ZIP",()=>downloadZip(job.id,true,zip));
        const remove=button("Delete",()=>deleteJob(job,remove,$("output-job-status")));remove.className="studio-danger";
        actions.className="studio-actions studio-job-actions";actions.append(json,zip,remove);header.append(toggle,actions);card.append(header,body);
