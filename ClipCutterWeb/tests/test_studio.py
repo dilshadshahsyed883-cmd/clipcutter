@@ -58,7 +58,7 @@ class SimplifiedExtractorTests(unittest.TestCase):
         p["settings"].update(gpu_clip_extraction=True,cut_mode="copy",stitched=True,include_audio=False,quality=75,max_short_side=720,framing="dynamic")
         original=JobRequest.model_validate(p)
         settings=fixed_request(original).settings
-        self.assertEqual((settings.gpu_clip_extraction,settings.cut_mode,settings.stitched,settings.include_audio,settings.quality,settings.max_short_side,settings.framing,settings.minimum_ms,settings.maximum_ms),(False,"accurate",False,True,100,0,"whole",None,None))
+        self.assertEqual((settings.gpu_clip_extraction,settings.cut_mode,settings.stitched,settings.include_audio,settings.quality,settings.max_short_side,settings.framing,settings.minimum_ms,settings.maximum_ms),(False,"copy",False,False,100,0,"whole",None,None))
         self.assertTrue(original.settings.gpu_clip_extraction)
         p["input"].update(source="https://www.youtube.com/watch?v=NMeVJDrpQO8",source_kind="youtube")
         self.assertFalse(fixed_request(JobRequest.model_validate(p)).settings.include_audio)
@@ -101,16 +101,19 @@ class StudioWebTests(unittest.TestCase):
         self.assertNotIn('data-view="queue"',html)
         self.assertIn('id="studio-queue"',html)
         self.assertIn('data-view="results"',html)
-        for name in ("gpu_clip_extraction","cut_mode","stitched","include_audio","quality","max_short_side","framing"):
+        for name in ("gpu_clip_extraction","stitched","quality","max_short_side","framing"):
             self.assertNotIn('name="'+name+'"',html)
+        for name in ("cut_mode","include_audio"):
+            self.assertIn('name="'+name+'"',html)
         p=request()
-        p["settings"].update(gpu_clip_extraction=True,quality=70,include_audio=False)
+        p["settings"].update(gpu_clip_extraction=False,quality=70,include_audio=False,cut_mode="smart")
         response=self._post(API+"/requests",csrf,p)
         self.assertEqual(response.status_code,201,response.text)
         settings=response.json()["settings"]
         self.assertFalse(settings["gpu_clip_extraction"])
         self.assertEqual(settings["quality"],100)
-        self.assertTrue(settings["include_audio"])
+        self.assertFalse(settings["include_audio"])
+        self.assertEqual(settings["cut_mode"],"smart")
 
     def test_admission_security_and_cancel(self):
         self.assertEqual(self.client.get(API+"/requests?kind=extractor").status_code,401)

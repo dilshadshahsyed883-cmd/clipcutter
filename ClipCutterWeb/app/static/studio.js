@@ -37,9 +37,13 @@
    $("add-range").onclick=()=>fields($("range-list"),["Start (s)","End (s)"],[0,2],1000);
    $("add-range").click();mode.onchange=sync;sync();
  }else $("add-region").onclick=()=>fields($("region-list"),["X","Y","Width","Height"],[0,0,.25,.25],32);
+ let driveAudio="true";
  function syncSource(){
    let yt=false;try{yt=["www.youtube.com","youtube.com","m.youtube.com","youtu.be"].includes(new URL(form.elements.source.value.trim()).hostname);}catch{}
    if(kind==="extractor"){
+     const audio=form.elements.include_audio;
+     if(yt){if(!audio.disabled)driveAudio=audio.value;audio.value="false";audio.disabled=true;}
+     else if(audio.disabled){audio.disabled=false;audio.value=driveAudio;}
      $("source-note").hidden=!yt;
    }
  }
@@ -58,7 +62,7 @@
    const f=new FormData(form), get=k=>f.get(k), num=k=>Number(get(k)), bool=k=>get(k)==="true", opt=k=>String(get(k)||"").trim()||null;
    const input={source:String(get("source")).trim(),source_kind:"auto",output_folder:opt("output_folder")};
    let settings={kind,reference_link:null};
-   if(kind==="extractor")Object.assign(settings,{mode:get("mode"),threshold:num("threshold"),scan_quality:get("scan_quality"),gpu_clip_extraction:false,cut_mode:"accurate",stitched:false,include_audio:$("source-note").hidden,quality:100,max_short_side:0,framing:"whole",ranges:get("mode")==="manual"?values("range-list").map(([a,b])=>({start_ms:Math.round(a*1000),end_ms:Math.round(b*1000)})):[],minimum_ms:null,maximum_ms:null});
+   if(kind==="extractor")Object.assign(settings,{mode:get("mode"),threshold:num("threshold"),scan_quality:get("scan_quality"),gpu_clip_extraction:false,cut_mode:get("cut_mode"),stitched:false,include_audio:$("source-note").hidden&&bool("include_audio"),quality:100,max_short_side:0,framing:"whole",ranges:get("mode")==="manual"?values("range-list").map(([a,b])=>({start_ms:Math.round(a*1000),end_ms:Math.round(b*1000)})):[],minimum_ms:null,maximum_ms:null});
    else Object.assign(settings,{sample_interval_ms:num("sample_interval_ms"),similarity_threshold:num("similarity_threshold"),dominant_face_ratio:num("dominant_face_ratio"),ignore_background_faces:form.elements.ignore_background_faces.checked,ignore_static_faces:form.elements.ignore_static_faces.checked,ignore_regions:values("region-list").map(([x,y,w,h])=>({x,y,w,h}))});
    return {input,settings};
  }

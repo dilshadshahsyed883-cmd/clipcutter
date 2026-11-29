@@ -51,6 +51,25 @@ def run_command(args,cancel):
                 try:p.wait(timeout=5)
                 except subprocess.TimeoutExpired:p.kill();p.wait()
 
+def keyframes(source):
+    raw=subprocess.run(["ffprobe","-v","error","-select_streams","v:0","-skip_frame","nokey",
+        "-show_frames","-show_entries","frame=best_effort_timestamp_time","-of","json",str(source)],
+        capture_output=True,text=True,check=True,timeout=120)
+    return sorted(round(float(x["best_effort_timestamp_time"])*1000) for x in json.loads(raw.stdout).get("frames",[]) if "best_effort_timestamp_time" in x)
+
+def smart_copy_eligible(video,keys,start,end,duration):
+    """Copy only independently keyframe-aligned clips; never widen a smart cut."""
+    return (video.get("codec_name") in ("h264","hevc") and
+            abs(float(video.get("start_time") or 0))<.001 and
+            start in keys and (end in keys or end==duration))
+
+def smart_copy_verified(path,expected,cancel):
+    _,actual=probe(path)
+    if actual<=0 or abs(actual-expected)>100:raise RuntimeError("Smart copy duration mismatch")
+    for start in (0,max(0,actual/1000-2)):
+        run_command(["ffmpeg","-nostdin","-v","error","-xerror","-ss",str(start),"-i",str(path),
+                     "-map","0:v:0","-frames:v","2","-f","null","-"],cancel)
+
 def encode(source,settings,ranges,out,cancel,progress):
     if settings["framing"]!="whole":raise ValueError("VPS extraction requires Whole picture framing")
     if not shutil.which("ffmpeg") or not shutil.which("ffprobe"):raise RuntimeError("Install FFmpeg and ffprobe on VPS")
@@ -60,13 +79,15 @@ def encode(source,settings,ranges,out,cancel,progress):
     cuts=[p for x in sorted(ranges,key=lambda x:x["start_ms"]) for p in partitions(x["start_ms"],x["end_ms"],*limits)]
     if not cuts or len(cuts)>1000:raise ValueError("No eligible clips or too many clips")
     limit=settings["max_short_side"];quality=settings["quality"]
-    copy=settings["cut_mode"]=="copy" and not limit and quality==100
-    if copy:
-        # Match keyframe-aligned mode: use the last keyframe at or before each requested start.
-        raw=subprocess.run(["ffprobe","-v","error","-select_streams","v:0","-skip_frame","nokey",
-            "-show_frames","-show_entries","frame=best_effort_timestamp_time","-of","json",str(source)],
-            capture_output=True,text=True,check=True,timeout=120)
-        keys=sorted(round(float(x["best_effort_timestamp_time"])*1000) for x in json.loads(raw.stdout).get("frames",[]) if "best_effort_timestamp_time" in x)
+    fast=settings["cut_mode"]=="copy" and not limit and quality==100
+    smart=settings["cut_mode"]=="smart" and not limit and quality==100 and not settings["stitched"]
+    keys=[]
+    if fast or smart:
+        try:keys=keyframes(source)
+        except (subprocess.SubprocessError,ValueError,KeyError):
+            if fast:raise
+            # Unknown keyframes: preserve accuracy rather than guessing boundaries.
+    if fast:
         cuts=[(max((k for k in keys if 0<=k<=a),default=0),b) for a,b in cuts]
     files=[]
     for i,(a,b) in enumerate(cuts,1):
@@ -76,15 +97,27 @@ def encode(source,settings,ranges,out,cancel,progress):
         cmd=["ffmpeg","-nostdin","-v","error","-n","-ss",f"{a/1000:.3f}","-i",str(source),
              "-t",f"{(b-a)/1000:.3f}","-map","0:v:0"]
         cmd+=["-map","0:a:0?"] if settings["include_audio"] else ["-an"]
-        if copy:cmd+=["-c","copy","-avoid_negative_ts","make_zero"]
-        else:
+        copy_args=["-c","copy","-avoid_negative_ts","make_zero"]
+        finish=["-movflags","+faststart",str(path)]
+        copied=False
+        if fast:
+            run_command(cmd+copy_args+finish,cancel);copied=True
+        elif smart and smart_copy_eligible(video,keys,a,b,duration):
+            try:
+                run_command(cmd+copy_args+finish,cancel)
+                smart_copy_verified(path,b-a,cancel)
+                copied=True
+            except (RuntimeError,subprocess.SubprocessError,ValueError,KeyError,StopIteration):
+                # Bad stream compatibility, GOP, or timing: retry this clip accurately.
+                path.unlink(missing_ok=True)
+        if not copied:
             w,h=video["width"],video["height"]
             factor=min(1,limit/min(w,h)) if limit else 1
             width=max(2,int(w*factor)//2*2);height=max(2,int(h*factor)//2*2)
             crf=round(16+(95-max(50,min(95,quality)))*.4)+2
-            cmd+=["-vf",f"scale={width}:{height}","-c:v","libx265","-preset","medium","-crf",str(crf),
+            encode_args=["-vf",f"scale={width}:{height}","-c:v","libx265","-preset","medium","-crf",str(crf),
                   "-pix_fmt","yuv420p","-tag:v","hvc1","-threads","2","-x265-params","pools=2:frame-threads=2:log-level=error","-c:a","aac"]
-        run_command(cmd+["-movflags","+faststart",str(path)],cancel)
+            run_command(cmd+encode_args+finish,cancel)
         files.append((path,b-a));progress(i,len(cuts))
     if settings["stitched"] and len(files)>1:
         listing=out/"segments.txt";listing.write_text("".join("file "+p.name+"\n" for p,_ in files))
@@ -97,7 +130,7 @@ def encode(source,settings,ranges,out,cancel,progress):
     items=[]
     for path,expected in files:
         _,actual=probe(path)
-        if actual<=0 or (not copy and abs(actual-expected)>max(1000,round(expected*.03))):
+        if actual<=0 or (not fast and abs(actual-expected)>max(1000,round(expected*.03))):
             raise RuntimeError("Output duration verification failed")
         if limits[0] is not None and not limits[0]<=actual<=limits[1]:raise RuntimeError("Output violates strict duration limits")
         run_command(["ffmpeg","-nostdin","-v","error","-xerror","-ss",str(max(0,actual/1000-2)),"-i",str(path),
