@@ -5,9 +5,7 @@ import fcntl
 import hashlib
 import json
 import os
-import re
 import shlex
-import urllib.parse
 from pathlib import Path
 import shutil
 import signal
@@ -18,11 +16,10 @@ import time
 
 from .contracts import youtube_link
 from .store import safe_dir
+from .proxy import ProxyStore
 
 RUNTIME=Path("/opt/clipcutter-ytdlp/bin")
 COOKIE=Path("/var/lib/clipcutter-youtube/cookies.txt")
-PROXY_CONFIG=COOKIE.parent/"proxy_profiles.json"
-FALLBACK_PROXY_CONFIG=COOKIE.parent/"audio_proxy_profiles.json"
 LIMIT=4*1024**3
 RESERVE=5_000_000_000
 TIMEOUT=3600
@@ -50,45 +47,8 @@ def available():
     except RuntimeError:
         return False
 
-def selected_proxy(path):
-    """Read an administrator-installed, service-private proxy profile snapshot."""
-    try:
-        fd=os.open(path,os.O_RDONLY|os.O_NOFOLLOW|os.O_NONBLOCK)
-    except FileNotFoundError:
-        return ""
-    except OSError:
-        raise RuntimeError("YouTube proxy configuration unavailable") from None
-    try:
-        with os.fdopen(fd,"rb") as f:
-            info=os.fstat(f.fileno())
-            if (not stat.S_ISREG(info.st_mode) or info.st_nlink!=1
-                    or info.st_uid!=os.geteuid() or stat.S_IMODE(info.st_mode)!=0o600
-                    or not 0<info.st_size<=65536):
-                raise ValueError()
-            cfg=json.loads(f.read(65537))
-        if not isinstance(cfg,dict) or type(cfg.get("enabled")) is not bool:
-            raise ValueError()
-        if not cfg["enabled"]:
-            return ""
-        profile=next(p for p in cfg["profiles"] if p["id"]==cfg["active_id"])
-        host=profile["host"]
-        port=profile["port"]
-        user=profile["username"]
-        password=profile["password"]
-        if (not isinstance(host,str) or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9.-]*",host)
-                or type(port) is not int or not 1<=port<=65535
-                or not isinstance(user,str) or not user
-                or not isinstance(password,str) or not password):
-            raise ValueError()
-        quote=lambda value:urllib.parse.quote(value,safe="")
-        return f"http://{quote(user)}:{quote(password)}@{host}:{port}"
-    except (OSError,ValueError,KeyError,TypeError,StopIteration,AttributeError):
-        raise RuntimeError("YouTube proxy configuration invalid or unsafe") from None
-
-def download_routes():
-    primary=selected_proxy(PROXY_CONFIG)
-    fallback=selected_proxy(FALLBACK_PROXY_CONFIG)
-    return [primary,fallback] if fallback and fallback!=primary else [primary]
+def download_routes(store):
+    return ProxyStore(store).routes()
 
 def failure_kind(error):
     if any(x in error for x in (b"429",b"too many requests")):
@@ -176,7 +136,7 @@ def download(store,url,target,remaining,progress=None):
         limit=min(LIMIT,remaining,shutil.disk_usage(target.parent).free-RESERVE)
         if limit<=0:
             raise RuntimeError("Insufficient VPS storage reserve")
-        routes=download_routes()
+        routes=download_routes(store)
         deadline=time.monotonic()+TIMEOUT
         skip_route=-1
         last_kind="other"
