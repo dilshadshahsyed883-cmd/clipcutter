@@ -7,6 +7,7 @@ import shutil
 from fastapi import HTTPException
 from pydantic import ValidationError
 from .contracts import JobRequest
+from .defaults import fixed_request
 from .store import safe_dir
 from .intake import TYPES, RESERVE, verify_format
 
@@ -28,7 +29,7 @@ def transfer(source,limit,target=None):
     if not size:raise HTTPException(422,"Empty reference image")
     return size,digest.hexdigest()
 
-def create_uploaded(store,payload,images,identity=None):
+def create_uploaded(store,payload,images,identity=None,*,fixed=False):
     if not 1<=len(images)<=MAX_IMAGES:
         raise HTTPException(422,"Select 1–12 images")
     try:
@@ -48,6 +49,7 @@ def create_uploaded(store,payload,images,identity=None):
             records.append((suffix,image.file,digest,size))
         data["settings"]["reference_uploads"]=[x[2] for x in records]
         req=JobRequest.model_validate(data)
+        if fixed: req=fixed_request(req)
     except (ValueError,TypeError,ValidationError):
         raise HTTPException(422,"Invalid reference images or request settings") from None
     with store.admission():

@@ -8,14 +8,14 @@ class StudioLayoutTests(unittest.TestCase):
         for kind in ("extractor","analyzer"):
             html=env.get_template("studio.html").render(page={"key":kind,"title":kind})
             for key in ("new","queue","results"):
-                self.assertIn('data-view="'+key+'"',html)
+                self.assertEqual('data-view="'+key+'"' in html,kind!="extractor" or key!="queue")
                 self.assertIn('id="studio-'+key+'"',html)
             self.assertNotIn("/api/v1/studio/performance-report",html)
             self.assertNotIn("Submit input and processing settings",html)
             self.assertNotIn('name="source_kind"',html)
             self.assertEqual('id="reference-files"' in html,kind=="extractor")
             self.assertEqual("Advanced settings" in html,kind=="analyzer")
-    def test_four_input_row(self):
+    def test_two_input_row(self):
         env=Environment(loader=FileSystemLoader(ROOT/"app/templates"))
         html=env.get_template("studio.html").render(page={"key":"extractor","title":"Clip Extractor"})
         row=html.split('studio-input-row">',1)[1].split('<div id="reference-details">',1)[0]
@@ -23,7 +23,13 @@ class StudioLayoutTests(unittest.TestCase):
             self.assertIn(control,row)
         self.assertNotIn('id="reference-preview"',row)
         css=(ROOT/"app/static/studio.css").read_text()
-        self.assertIn("grid-template-columns:repeat(4,minmax(0,1fr))",css)
+        self.assertIn("grid-template-columns:repeat(2,minmax(0,1fr))",css)
+        for name in ("output_folder","reference_mode","mode","threshold","scan_quality"):
+            self.assertIn('name="'+name+'" type="hidden"',row)
+        self.assertLess(html.index('id="studio-new"'),html.index('id="studio-queue"'))
+        self.assertNotIn('data-view="queue"',html)
+        js=(ROOT/"app/static/studio.js").read_text()
+        self.assertIn('view==="new"&&p.dataset.panel==="queue"',js)
     def test_gpu_template_compact(self):
         html=(ROOT/"app/templates/gpu.html").read_text()
         self.assertEqual(html.count("/api/v1/studio/performance-report"),1)
@@ -73,8 +79,12 @@ class StudioLayoutTests(unittest.TestCase):
         html=env.get_template("studio.html").render(page={"key":"extractor","title":"Clip Extractor"})
         for control in ("review-video","review-timeline","review-seek","output-view"):
             self.assertIn('id="'+control+'"',html)
-        self.assertIn("Scan settings",html)
-        self.assertIn("Encoding settings",html)
+        self.assertNotIn("Scan settings",html)
+        self.assertNotIn("Encoding settings",html)
+        gpu=(ROOT/"app/templates/gpu.html").read_text()
+        self.assertIn("Extractor Defaults",gpu)
+        for label in ("Reference source","Match threshold","Scan quality","Default Output Drive Folder"):
+            self.assertIn(label,gpu)
         other=env.get_template("studio.html").render(page={"key":"analyzer","title":"Analyzer"})
         self.assertNotIn('id="review-video"',other)
         self.assertNotIn('id="output-view"',other)

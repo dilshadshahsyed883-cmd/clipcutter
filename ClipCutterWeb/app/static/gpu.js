@@ -108,6 +108,23 @@
   }
   $("gpu-refresh").addEventListener("click",()=>refreshStatus(true));
   api("/config").then(cfg=>{apply(cfg);return refreshStatus();}).catch(error=>{$("gpu-capability").textContent=error.message;});
+  const defaultsForm=$("extractor-defaults-form"),defaultsFields=$("extractor-defaults-fields");
+  function applyDefaults(cfg){
+    for(const k of ["output_folder","reference_mode","mode","threshold","scan_quality"])defaultsForm.elements[k].value=cfg[k]??"";
+    defaultsFields.disabled=false;
+  }
+  async function saveDefaults(data){
+    defaultsFields.disabled=true;setText("extractor-defaults-status","Saving…");
+    try{applyDefaults(await api("/extractor-defaults","POST",data));setText("extractor-defaults-status","Saved. Applies to new requests.");}
+    catch(e){setText("extractor-defaults-status",e.message);}
+    finally{defaultsFields.disabled=false;}
+  }
+  defaultsForm.addEventListener("submit",e=>{
+    e.preventDefault();const f=defaultsForm.elements;
+    void saveDefaults({output_folder:f.output_folder.value.trim()||null,reference_mode:f.reference_mode.value,mode:f.mode.value,threshold:Number(f.threshold.value),scan_quality:f.scan_quality.value});
+  });
+  $("extractor-defaults-reset").onclick=()=>void saveDefaults({});
+  api("/extractor-defaults").then(applyDefaults).catch(e=>setText("extractor-defaults-status",e.message));
   const proxyForm=$("proxy-profile-form"), proxySelection=$("proxy-selection-form"), proxyFields=$("proxy-fields");
   let proxyState=null, proxyBusy=false;
   function profileOptions(el,placeholder,selected){

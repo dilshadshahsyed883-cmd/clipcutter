@@ -167,7 +167,7 @@ def upload_action(s,data,images):
             return add_files(s,i,files)
     except RuntimeError as exc:raise HTTPException(502,str(exc)[:200]) from None
 
-def create_request(s,data):
+def create_request(s,data,*,fixed=False):
     with locked(s) as root,ExitStack() as stack:
         with s.connect() as c:
             row=identity(c,data.identity_id);snapshot=(row["id"],row["name"],row["slug"])
@@ -179,4 +179,4 @@ def create_request(s,data):
             p=checked(root,r);f=stack.enter_context(p.open("rb"))
             if transfer(f,r["size"])!=(r["size"],r["sha256"]):raise HTTPException(409,"Reference digest changed")
             f.seek(0);files.append(UploadFile(filename=r["name"],file=f))
-        return create_uploaded(s,json.dumps(data.request),files,snapshot)
+        return create_uploaded(s,json.dumps(data.request),files,snapshot,fixed=fixed)

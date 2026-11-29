@@ -53,6 +53,19 @@ class GPUWebTests(unittest.TestCase):
     _signed_in=test_admin_security.LocalAdminSecurityTests._signed_in
     _post=test_admin_security.LocalAdminSecurityTests._post
 
+    def test_extractor_defaults_api(self):
+        path=API+"/extractor-defaults"
+        self.assertEqual(self.client.get(path).status_code,401)
+        csrf=self._signed_in()
+        self.assertIn("Extractor Defaults",self.client.get("/studio/gpu-config").text)
+        data={"output_folder":"https://drive.google.com/drive/folders/abcdef123456789","reference_mode":"upload","mode":"manual","threshold":.65,"scan_quality":"thorough"}
+        self.assertEqual(self._post(path,"invalid",data).status_code,403)
+        self.assertEqual(self._post(path,csrf,data).status_code,200)
+        self.assertEqual(self.client.get("/api/v1/studio/extractor-defaults").json(),data)
+        self.assertEqual(self._post(path,csrf,{"threshold":2}).status_code,422)
+        self.assertEqual(self._post(path,csrf,{}).json()["reference_mode"],"library")
+        self.assertEqual(self.client.get(path).json()["threshold"],.4)
+
     def test_web_proxy_management(self):
         path=API+"/youtube-proxy"
         self.assertEqual(self.client.get(path).status_code,401)

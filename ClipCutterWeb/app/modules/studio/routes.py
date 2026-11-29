@@ -7,6 +7,7 @@ from typing import Literal
 from app.auth import Principal,current_principal
 from app.modules.admin.security import require_csrf
 from .contracts import JobRequest
+from .defaults import DefaultsStore, fixed_request
 from .store import Store
 from .intake import Bridge
 from .scheduler import Control
@@ -19,6 +20,10 @@ from .person_extract import PersonExtraction, queue_person
 router=APIRouter(prefix="/api/v1/studio")
 def store(principal:Principal=Depends(current_principal)):
     return Store(principal.username)
+
+@router.get("/extractor-defaults")
+def extractor_defaults(s:Store=Depends(store)):
+    return DefaultsStore(s).get()
 
 @router.get("/capabilities")
 def capabilities(_:Principal=Depends(current_principal)):
@@ -33,7 +38,7 @@ def capabilities(_:Principal=Depends(current_principal)):
 def create(req:JobRequest,s:Store=Depends(store)):
     if req.settings.kind=="analyzer": raise HTTPException(410,"Person Analyzer is archived")
     if req.settings.reference_uploads: raise HTTPException(422,"Use the reference upload endpoint")
-    return s.create(req)
+    return s.create(fixed_request(req))
 
 @router.post("/requests/upload",dependencies=[Depends(require_csrf)],status_code=201)
 def upload(payload:str=Form(...),images:list[UploadFile]=File(default=[]),s:Store=Depends(store)):
@@ -44,7 +49,7 @@ def upload(payload:str=Form(...),images:list[UploadFile]=File(default=[]),s:Stor
         return lib.upload_action(s,data,images)
     if isinstance(data,dict) and isinstance(data.get("settings"),dict) and data["settings"].get("kind")=="analyzer":
         raise HTTPException(410,"Person Analyzer is archived")
-    return create_uploaded(s,payload,images)
+    return create_uploaded(s,payload,images,fixed=True)
 
 @router.get("/identities")
 def identities(s:Store=Depends(store)):return {"identities":lib.listing(s)}
@@ -70,7 +75,7 @@ def rename_image(identity:str,image:str,data:lib.Name,s:Store=Depends(store)):re
 def delete_images(identity:str,data:lib.Selection,s:Store=Depends(store)):return lib.delete_images(s,identity,data.ids)
 
 @router.post("/identity-requests",dependencies=[Depends(require_csrf)],status_code=201)
-def identity_request(data:lib.IdentityRequest,s:Store=Depends(store)):return lib.create_request(s,data)
+def identity_request(data:lib.IdentityRequest,s:Store=Depends(store)):return lib.create_request(s,data,fixed=True)
 
 @router.get("/requests")
 def listing(kind:Literal["extractor","analyzer"],s:Store=Depends(store)):

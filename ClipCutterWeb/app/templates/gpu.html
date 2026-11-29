@@ -30,6 +30,22 @@
     </form>
   </section>
   <section class="content-card studio-card">
+    <h2>Extractor Defaults</h2>
+    <p class="studio-note">Saved settings apply to new requests only.</p>
+    <form id="extractor-defaults-form">
+      <fieldset id="extractor-defaults-fields" disabled style="border:0;padding:0;margin:0;min-width:0">
+        <div class="studio-grid">
+          <label>Default Output Drive Folder <input name="output_folder" type="url" maxlength="2048" placeholder="Optional folder URL"></label>
+          <label>Reference source <select name="reference_mode"><option value="library">Identity Library</option><option value="upload">Upload from PC</option><option value="drive">Google Drive</option></select></label>
+          <label>Method <select name="mode"><option value="reference">Reference-based appearance scan</option><option value="manual">Manual A/B ranges</option></select></label>
+          <label>Match threshold <input name="threshold" type="number" min="0" max="1" step=".01" required></label>
+          <label>Scan quality <select name="scan_quality"><option>rapid</option><option>balanced</option><option>thorough</option></select></label>
+        </div>
+        <div class="studio-actions"><button type="submit">Save Defaults</button><button type="button" class="studio-secondary" id="extractor-defaults-reset">Reset Defaults</button><span id="extractor-defaults-status" role="status"></span></div>
+      </fieldset>
+    </form>
+  </section>
+  <section class="content-card studio-card">
     <h2>YouTube Download Proxy</h2>
     <p class="studio-note">Applies to YouTube intake on VPS only. A disabled proxy uses the direct connection. Saved passwords are never displayed.</p>
     <fieldset id="proxy-fields" disabled style="border:0;padding:0;margin:0;min-width:0">
@@ -68,4 +84,4 @@
     <form class="studio-actions" method="get" action="/api/v1/studio/performance-report"><label for="report-hours">Performance report</label><select id="report-hours" name="hours"><option value="1">Last hour</option><option value="24" selected>Last 24 hours</option><option value="168">Last 7 days</option></select><button type="submit" class="studio-secondary">Download Report</button></form>
   </section>
 </div>
-<script defer src="/static/gpu.js?v=20261129-proxy-setup-1"></script>
+<script defer src="/static/gpu.js?v=20261129-simple-1"></script>
