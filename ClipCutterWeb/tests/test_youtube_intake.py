@@ -10,6 +10,7 @@ from app.modules.studio.contracts import JobRequest, youtube_link
 from app.modules.studio.intake import stage
 from app.modules.studio.store import Store
 from app.modules.studio import youtube
+from app.modules.studio.proxy import ProxyStore, Profile, Selection
 
 URL="https://www.youtube.com/watch?v=NMeVJDrpQO8"
 
@@ -62,29 +63,28 @@ class YoutubeTests(unittest.TestCase):
     def test_private_proxy_routes_and_config(self):
         with tempfile.TemporaryDirectory() as td:
             root=Path(td)
-            primary=root/"primary.json"
-            fallback=root/"fallback.json"
-            profile={"enabled":True,"active_id":"one","profiles":[
-                {"id":"one","host":"proxy.example","port":8080,"username":"a:b","password":"p@ss"}]}
-            primary.write_text(json.dumps(profile))
-            primary.chmod(0o600)
-            with patch.object(youtube,"PROXY_CONFIG",primary),patch.object(youtube,"FALLBACK_PROXY_CONFIG",fallback):
-                self.assertEqual(youtube.download_routes(),["http://a%3Ab:p%40ss@proxy.example:8080"])
-                fallback.write_text(json.dumps(profile))
-                fallback.chmod(0o600)
-                self.assertEqual(len(youtube.download_routes()),1)
-                profile["profiles"][0]["host"]="fallback.example"
-                fallback.write_text(json.dumps(profile))
-                self.assertEqual(len(youtube.download_routes()),2)
-                config=youtube.attempt_config(root,youtube.download_routes()[0])
-                self.assertEqual(config.stat().st_mode & 0o777,0o600)
-                args=youtube.command(URL,root,1000,"tv,web_safari",config)
-                self.assertIn("youtube:player_client=tv,web_safari",args)
-                self.assertNotIn("p%40ss"," ".join(args))
-                self.assertIn("bv[height<=1080][ext=mp4]",args)
-                fallback.chmod(0o644)
-                with self.assertRaisesRegex(RuntimeError,"invalid or unsafe"):
-                    youtube.download_routes()
+            store=Store("owner",root)
+            proxy=ProxyStore(store)
+            profile={"name":"primary","host":"proxy.example","port":8080,"username":"a:b","password":"p@ss"}
+            state=proxy.save(Profile.model_validate(profile))
+            primary=state["profiles"][0]["id"]
+            self.assertNotIn("p@ss",str(state))
+            self.assertEqual(youtube.download_routes(store),[""])
+            state=proxy.save(Profile.model_validate({**profile,"name":"fallback","host":"fallback.example"}))
+            fallback=next(p["id"] for p in state["profiles"] if p["name"]=="fallback")
+            proxy.select(Selection(enabled=True,primary_id=primary,fallback_id=fallback))
+            self.assertEqual(youtube.download_routes(store),["http://a%3Ab:p%40ss@proxy.example:8080","http://a%3Ab:p%40ss@fallback.example:8080"])
+            self.assertEqual(youtube.download_routes(Store("another",root)),[""])
+            config=youtube.attempt_config(root,youtube.download_routes(store)[0])
+            self.assertEqual(config.stat().st_mode & 0o777,0o600)
+            args=youtube.command(URL,root,1000,"tv,web_safari",config)
+            self.assertIn("youtube:player_client=tv,web_safari",args)
+            self.assertNotIn("p%40ss"," ".join(args))
+            self.assertIn("bv[height<=1080][ext=mp4]",args)
+            proxy.save(Profile.model_validate({**profile,"id":primary,"password":""}))
+            self.assertIn("p%40ss",youtube.download_routes(store)[0])
+            proxy.delete(primary)
+            self.assertEqual(youtube.download_routes(store),[""])
 
     def test_bounded_fallback_and_fatal_errors(self):
         self.assertEqual(list(youtube.playback_attempts(["a","b"])),[
