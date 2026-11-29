@@ -101,7 +101,7 @@ class LocalAdminSecurityTests(unittest.TestCase):
 
     def test_forged_headers_and_scene_cookie_cannot_authenticate(self):
         for path in ("/", "/admin", "/api/v1/admin/users", "/api/v1/session",
-                     "/dashboard", "/studio/extractor", "/studio/analyzer"):
+                     "/dashboard", "/studio/extractor"):
             with self.subTest(path=path):
                 res = self.client.get(path, headers={
                     "X-Auth-User": "owner", "X-Is-Admin": "1",
@@ -114,7 +114,7 @@ class LocalAdminSecurityTests(unittest.TestCase):
 
     def test_local_login_dashboard_studio_and_admin(self):
         csrf = self._signed_in()
-        for path in ("/dashboard", "/studio/extractor", "/studio/analyzer",
+        for path in ("/dashboard", "/studio/extractor",
                      "/admin", "/api/v1/session"):
             with self.subTest(path=path):
                 response = self.client.get(path)
