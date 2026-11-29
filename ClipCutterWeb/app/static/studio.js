@@ -12,7 +12,7 @@
    if(view!=="results"){$("output-preview").pause();$("review-video")?.pause();}
  }
  root.querySelectorAll("[data-view]").forEach(b=>b.onclick=()=>setView(b.dataset.view));
- $("result-request").onchange=()=>{const id=$("result-request").value;if(id)showOutputs(id);else{selected=null;++seq;if(kind==="extractor")$("output-controls").hidden=true;$("person-results").replaceChildren();$("output-list").replaceChildren();const video=$("output-preview");video.pause();video.removeAttribute("src");video.load();video.hidden=true;$("output-status").textContent="Select a request.";}};
+ if(kind!=="extractor")$("result-request").onchange=()=>{const id=$("result-request").value;if(id)showOutputs(id);else{selected=null;++seq;if(kind==="extractor")$("output-controls").hidden=true;$("person-results").replaceChildren();$("output-list").replaceChildren();const video=$("output-preview");video.pause();video.removeAttribute("src");video.load();video.hidden=true;$("output-status").textContent="Select a request.";}};
  const put=(tag,text)=>{const e=document.createElement(tag);e.textContent=text;return e;};
  async function api(path,method="GET",body){
    const headers={Accept:"application/json"};
@@ -125,15 +125,18 @@
  async function manageOutput(job,data){
    const note=$("output-status");try{await api("/requests/"+job+"/outputs/manage","POST",data);await showOutputs(job);}catch(e){note.textContent=e.message;}
  }
- async function downloadZip(job){
-   const ids=outputSelection(),note=$("output-status");if(!ids.length){note.textContent="Select clips first.";return;}
+ async function downloadZip(job,all=false,trigger=$("output-zip")){
+   const note=all?$("output-job-status"):$("output-status");
+   trigger.disabled=true;
    try{
+     const ids=all?(await api("/requests/"+job+"/outputs")).outputs.filter(f=>f.media_type==="video/mp4").map(f=>f.id||f.name):outputSelection();
+     if(!ids.length){note.textContent="No clips selected or available.";return;}
      if(!csrf){const r=await fetch("/api/v1/auth/csrf",{cache:"no-store"});if(!r.ok)throw Error("Session unavailable");csrf=(await r.json()).csrf_token;}
-     note.textContent="Preparing ZIP…";$("output-zip").disabled=true;
+     note.textContent="Preparing ZIP…";
      const r=await fetch("/api/v1/studio/requests/"+job+"/outputs/zip",{method:"POST",headers:{"X-CSRF-Token":csrf,"Content-Type":"application/json"},body:JSON.stringify({ids}),credentials:"same-origin"});
      if(!r.ok){const d=await r.json().catch(()=>({}));throw Error(d.detail||"ZIP unavailable");}
      const url=URL.createObjectURL(await r.blob()),a=put("a","Download");a.href=url;a.download="clips-"+job.slice(0,8)+".zip";document.body.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),60000);note.textContent="ZIP prepared.";
-   }catch(e){note.textContent=e.message;}finally{$("output-zip").disabled=false;}
+   }catch(e){note.textContent=e.message;}finally{trigger.disabled=false;}
  }
  if(kind==="extractor"){
    $("output-select-all").onclick=()=>$("output-list").querySelectorAll("input[data-output]").forEach(x=>x.checked=true);
@@ -194,7 +197,7 @@
  async function showOutputs(job){
    resetReviewPreview();thumbsObserver?.disconnect();thumbsObserver=null;
    selected=job;const stamp=++seq;extras.delete("review-panel");setView("results");
-   $("result-request").value=job;$("person-results").replaceChildren();
+   if(kind==="extractor"){if(!mountOutputJob(job))return;}else $("result-request").value=job;$("person-results").replaceChildren();
    const list=$("output-list"), video=$("output-preview");if(kind==="extractor")$("output-controls").hidden=true;
    video.pause();video.removeAttribute("src");video.load();video.hidden=true;list.replaceChildren();$("output-status").textContent="Loading…";
    try{const data=await api("/requests/"+job+"/outputs");if(stamp!==seq)return;
@@ -211,7 +214,7 @@
            const thumb=document.createElement("video");thumb.className="studio-clip-thumb";thumb.dataset.thumb=href+"?preview=true";thumb.preload="metadata";thumb.muted=true;thumb.playsInline=true;thumb.hidden=true;thumb.setAttribute("aria-label","Preview "+file.name);thumb.onclick=preview;row.prepend(thumb);
          }
          row.append(button("Preview",preview));
-         if(kind==="extractor"&&data.editable){const name=document.createElement("input");name.value=file.name;name.maxLength=128;name.setAttribute("aria-label","Rename clip");row.append(name,button("Rename",()=>manageOutput(job,{action:"rename",ids:[id],name:name.value})),button("Delete",()=>manageOutput(job,{action:"delete",ids:[id]})));}
+         if(kind==="extractor"&&data.editable)row.append(button("Delete",()=>manageOutput(job,{action:"delete",ids:[id]})));
        }list.append(row);}
      if(kind==="extractor")updateOutputView();
      if(kind==="analyzer"&&data.outputs.some(f=>f.name==="analysis.json"))await showPeople(job,stamp);
@@ -269,7 +272,7 @@
  async function showReview(job){
    resetReviewPreview();thumbsObserver?.disconnect();thumbsObserver=null;
    const pane=$("review-panel"), rows=$("review-ranges"), note=$("review-status"), approve=$("review-approve");
-   selected=null;$("result-request").value="";$("person-results").replaceChildren();$("output-list").replaceChildren();const video=$("output-preview");video.pause();video.removeAttribute("src");video.load();video.hidden=true;$("output-status").textContent="Select a completed request to inspect its outputs.";
+   if(kind==="extractor")collapseOutputJob();else{selected=null;$("result-request").value="";}$("person-results").replaceChildren();$("output-list").replaceChildren();const video=$("output-preview");video.pause();video.removeAttribute("src");video.load();video.hidden=true;$("output-status").textContent="Select a completed request to inspect its outputs.";
    extras.add("review-panel");if(kind==="extractor")$("output-controls").hidden=true;setView("results");rows.replaceChildren();note.textContent="Loading scan…";approve.disabled=true;
    const stamp=++seq;
    try{
@@ -303,24 +306,88 @@
      for(const member of data.requests){
        const row=put("div","");row.className="studio-output";
        row.append(put("span",member.ordinal+". "+member.label+" — "+member.state));
-       row.append(button("Outputs",()=>showOutputs(member.id)));
+       if(kind!=="extractor"||member.state==="completed")row.append(button("Outputs",()=>showOutputs(member.id)));
        if(member.state==="review")row.append(button("Review",()=>showReview(member.id)));
        rows.append(row);
      }
    }catch(e){rows.textContent=e.message;}
  }
- const deleting=new Set(), deleted=new Set();
+ const deleting=new Set(), deleted=new Set(), outputJobRows=new Map();
+ function collapseOutputJob(){
+   if(kind!=="extractor")return;
+   ++seq;selected=null;thumbsObserver?.disconnect();thumbsObserver=null;
+   const video=$("output-preview");video.pause();video.removeAttribute("src");video.load();video.hidden=true;
+   $("output-list").replaceChildren();$("output-controls").hidden=true;
+   $("output-parking").append($("output-job-detail"));
+   for(const row of outputJobRows.values()){row.body.hidden=true;row.toggle.setAttribute("aria-expanded","false");}
+ }
+ function mountOutputJob(job){
+   const row=outputJobRows.get(job);
+   if(!row){$("output-job-status").textContent="Completed job not available. Refresh the page.";return false;}
+   for(const item of outputJobRows.values()){item.body.hidden=item!==row;item.toggle.setAttribute("aria-expanded",String(item===row));}
+   row.body.append($("output-job-detail"));
+   return true;
+ }
+ function renderOutputJobs(jobs){
+   const root=$("output-jobs"),ids=new Set(jobs.map(j=>j.id));
+   if(selected&&!ids.has(selected))collapseOutputJob();
+   for(const [id,row] of outputJobRows)if(!ids.has(id)){row.card.remove();outputJobRows.delete(id);}
+   const empty=$("output-jobs-empty");
+   if(!jobs.length){if(!empty){const p=put("p","No completed jobs yet.");p.id="output-jobs-empty";p.className="studio-note";root.append(p);}return;}
+   empty?.remove();
+   for(const job of jobs){
+     let row=outputJobRows.get(job.id);
+     if(!row){
+       const card=put("div",""),header=put("div",""),body=put("div",""),actions=put("div","");
+       card.className="studio-job-card";card.dataset.jobId=job.id;header.className="studio-job-header";body.className="studio-job-body";body.hidden=true;body.id="output-detail-"+job.id;
+       const toggle=button("",()=>{if(selected===job.id)collapseOutputJob();else showOutputs(job.id);});
+       toggle.className="studio-job-toggle";toggle.setAttribute("aria-expanded","false");toggle.setAttribute("aria-controls",body.id);
+       const json=put("a","Download JSON");json.className="studio-secondary studio-job-download";json.href="/api/v1/studio/requests/"+job.id+"/output-manifest";
+       const zip=button("Download ZIP",()=>downloadZip(job.id,true,zip));
+       const remove=button("Delete",()=>deleteJob(job,remove,$("output-job-status")));remove.className="studio-danger";
+       actions.className="studio-actions studio-job-actions";actions.append(json,zip,remove);header.append(toggle,actions);card.append(header,body);
+       row={card,body,toggle,zip,remove};outputJobRows.set(job.id,row);
+     }
+     const label=(job.identity_name?job.identity_name+" · ":"Job ")+job.id.slice(0,8)+" · "+(job.clip_count??0)+" clips"+(Number.isFinite(job.clip_duration_ms)?" · "+(job.clip_duration_ms/1000).toFixed(2)+" s":"");
+     if(row.toggle.textContent!==label)row.toggle.textContent=label;
+     row.remove.disabled=deleting.has(job.id)||Boolean(job.gpu_command)||Boolean(job.gpu_phase&&!["acknowledged","failed_clean","cancelled_clean","vps_failed","vps_cancelled"].includes(job.gpu_phase));
+     // Append only when order changes; never detach an expanded playing video during polling.
+     const at=root.children[jobs.indexOf(job)];
+     if(at!==row.card)root.insertBefore(row.card,at||null);
+   }
+ }
+ async function deleteJob(job,remove,note){
+   if(deleting.has(job.id)||deleted.has(job.id))return;
+   deleting.add(job.id);remove.disabled=true;remove.textContent="Deleting…";
+   try{
+     await api("/requests/"+job.id,"DELETE");
+     deleted.add(job.id);
+     $("request-rows").querySelectorAll("tr[data-request-id]").forEach(row=>{if(row.dataset.requestId===job.id)row.remove();});
+     if(kind==="extractor"){
+       if(selected===job.id)collapseOutputJob();
+       outputJobRows.get(job.id)?.card.remove();outputJobRows.delete(job.id);
+     }else{
+       for(const option of [...$("result-request").options])if(option.value===job.id)option.remove();
+       if(selected===job.id){selected=null;++seq;$("person-results").replaceChildren();$("output-list").replaceChildren();const video=$("output-preview");video.pause();video.removeAttribute("src");video.load();video.hidden=true;}
+     }
+     note.textContent="Request deleted.";await refresh();
+   }catch(err){note.textContent=err.message;remove.disabled=false;remove.textContent="Delete";}
+   finally{deleting.delete(job.id);if(!deleted.has(job.id))await refresh();}
+ }
  async function refresh(){
    if(refreshing||document.hidden)return;refreshing=true;
    try{const data=await api("/requests?kind="+kind),rows=$("request-rows");rows.replaceChildren();queueState(data.paused);
-     const picker=$("result-request"), prior=picker.value;let complete=data.requests.filter(j=>j.state==="completed"&&!deleted.has(j.id));
-     if(kind==="extractor"){const filter=$("output-identity-filter"),old=filter.value;filter.replaceChildren(new Option("All identities",""));for(const [id,name] of new Map(complete.filter(j=>j.identity_id).map(j=>[j.identity_id,j.identity_name])).entries())filter.add(new Option(name,id));if([...filter.options].some(o=>o.value===old))filter.value=old;if(filter.value)complete=complete.filter(j=>j.identity_id===filter.value);}
-     picker.replaceChildren(new Option("Select a request",""));for(const job of complete)picker.add(new Option((job.identity_name?job.identity_name+" · ":"")+job.id.slice(0,8),job.id));if([...picker.options].some(o=>o.value===prior))picker.value=prior;
+     const complete=data.requests.filter(j=>j.state==="completed"&&!deleted.has(j.id));
+     if(kind==="extractor")renderOutputJobs(complete);
+     else{
+       const picker=$("result-request"),prior=picker.value;
+       picker.replaceChildren(new Option("Select a request",""));for(const job of complete)picker.add(new Option(job.id.slice(0,8),job.id));if([...picker.options].some(o=>o.value===prior))picker.value=prior;
+     }
      if(!data.requests.some(item=>!deleted.has(item.id))){const tr=document.createElement("tr"),td=put("td","No requests yet.");td.colSpan=5;tr.append(td);rows.append(tr);}
      for(const job of data.requests.filter(item=>!deleted.has(item.id))){const tr=document.createElement("tr");tr.dataset.requestId=job.id;
        const gpuUploading=job.state==="ready"&&job.message.startsWith("GPU uploading:");
        [job.id.slice(0,8),gpuUploading?(job.progress===100?"GPU input ready":"Uploading to GPU"):job.state.replaceAll("_"," "),job.progress===null?"—":job.progress+"%",job.message].forEach(t=>tr.append(put("td",t)));
-       const actions=document.createElement("td");actions.append(button("Outputs",()=>showOutputs(job.id)));
+       const actions=document.createElement("td");if(kind!=="extractor"||job.state==="completed")actions.append(button("Outputs",()=>showOutputs(job.id)));
        if(kind==="extractor")actions.append(put("span",job.settings?.gpu_clip_extraction===false?(job.settings.mode==="manual"?"VPS export":"GPU scan + VPS export"):(job.settings?.mode==="manual"?"GPU export":"GPU scan + export")));
        if(job.state==="batch_expanded")actions.append(button("Batch videos",()=>showBatch(job.id)));
        if(job.state==="review")actions.append(button("Review ranges",()=>showReview(job.id)));
@@ -332,20 +399,7 @@
          if(job.state==="failed"&&["failed","failed_clean","vps_failed"].includes(job.gpu_phase))actions.append(gpuAction(job.gpu_phase==="vps_failed"?"Retry VPS":"Retry GPU","retry"));
        }
        if(!job.gpu_command&&!gpuUploading&&(!job.gpu_phase||["acknowledged","failed_clean","cancelled_clean","vps_failed","vps_cancelled"].includes(job.gpu_phase))&&["awaiting_input","ready","failed","cancelled","completed"].includes(job.state)){
-         const remove=button(deleting.has(job.id)?"Deleting…":"Delete",async()=>{
-           if(deleting.has(job.id)||deleted.has(job.id))return;
-           deleting.add(job.id);remove.disabled=true;remove.textContent="Deleting…";
-           try{
-             await api("/requests/"+job.id,"DELETE");
-             deleted.add(job.id);
-             // Remove only after the server accepts deletion, including during a concurrent refresh.
-             $("request-rows").querySelectorAll("tr[data-request-id]").forEach(row=>{if(row.dataset.requestId===job.id)row.remove();});
-             for(const option of [...$("result-request").options])if(option.value===job.id)option.remove();
-             if(selected===job.id){selected=null;++seq;$("person-results").replaceChildren();$("output-list").replaceChildren();$("output-preview").pause();$("output-preview").removeAttribute("src");$("output-preview").load();$("output-preview").hidden=true;$("output-status").textContent="Request deleted.";}
-             status.textContent="Request deleted.";await refresh();
-           }catch(err){status.textContent=err.message;remove.disabled=false;remove.textContent="Delete";}
-           finally{deleting.delete(job.id);if(!deleted.has(job.id))await refresh();}
-         });
+         const remove=button(deleting.has(job.id)?"Deleting…":"Delete",()=>deleteJob(job,remove,status));
          remove.disabled=deleting.has(job.id);actions.append(remove);
        }
        if(job.state==="awaiting_input")actions.append(button("Cancel",async()=>{try{await api("/requests/"+job.id+"/cancel","POST");await refresh();if(selected===job.id)await showOutputs(job.id);}catch(err){status.textContent=err.message;}}));
@@ -356,7 +410,6 @@
  function queueState(paused){$("queue-status").textContent=paused?"Paused":"Active";$("queue-pause").disabled=queueBusy||paused;$("queue-resume").disabled=queueBusy||!paused;}
  async function queueCommand(action){if(queueBusy)return;queueBusy=true;$("queue-pause").disabled=$("queue-resume").disabled=true;try{const data=await api("/queue/"+action,"POST");queueBusy=false;queueState(data.paused);status.textContent=data.paused?"Queue paused; active work may finish.":"Queue resumed";}catch(err){status.textContent=err.message;}finally{queueBusy=false;await refresh();}}
  $("queue-pause").onclick=()=>queueCommand("pause");$("queue-resume").onclick=()=>queueCommand("resume");
- if(kind==="extractor")$("output-identity-filter").onchange=()=>{selected=null;++seq;$("output-list").replaceChildren();$("output-controls").hidden=true;$("output-preview").pause();$("output-preview").hidden=true;$("result-request").value="";refresh();};
  setView("new");
  if(kind==="extractor"){referenceBusy(true);api("/extractor-defaults").then(cfg=>{
    for(const k of ["output_folder","mode","threshold","scan_quality"])form.elements[k].value=cfg[k]??"";
