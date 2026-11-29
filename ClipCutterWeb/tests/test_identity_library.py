@@ -6,7 +6,9 @@ from fastapi import UploadFile,HTTPException
 from app.modules.studio.store import Store
 from app.modules.studio import identity_library as lib,output_names as names
 from app.modules.studio.uploads import stage_uploads
-from app.modules.studio.dispatch import Dispatcher
+from app.modules.studio.dispatch import Dispatcher,canonical
+from app.modules.studio.review import original_scan
+from app.modules.studio.routes import gpu_scan_json
 from test_studio import request,StudioWebTests,API
 from test_gpu_dispatch import Fake
 
@@ -69,6 +71,33 @@ class IdentityTests(unittest.TestCase):
         with self.assertRaises(HTTPException):names.manifest(Store("other",self.base),j)
         with self.assertRaises(HTTPException):names.manifest(self.s,k)
         self.assertEqual(len(self.s.output_list(j)),2)
+    def test_original_gpu_json_preserves_ranges_and_digest(self):
+        i=lib.create(self.s,"Person")["id"];lib.add_files(self.s,i,[self.img()])
+        j=self.job(i,"a")["id"];k=self.job(i,"b")["id"]
+        for a,b in (("awaiting_input","staging"),("staging","ready"),("ready","processing"),("processing","delivering")):
+            self.s.transition(j,a,b,"test")
+        artifact={"name":"clip_001.mp4","size":len(PNG),"sha256":hashlib.sha256(PNG).hexdigest(),"media_type":"video/mp4"}
+        dest=self.s.root/"outputs"/j;dest.mkdir(parents=True)
+        (dest/artifact["name"]).write_bytes(PNG)
+        self.s.publish_verified_outputs(j,[artifact])
+        with self.assertRaises(HTTPException) as e:original_scan(self.s,j)
+        self.assertEqual(e.exception.status_code,404)
+        result={"state":"review","source_sha256":"a"*64,"duration_ms":20000,
+                "ranges":[{"start_ms":10000,"end_ms":14000}],"extra_gpu_field":{"confidence":0.8}}
+        raw=canonical(result)
+        with self.s.connect() as c:
+            c.execute("CREATE TABLE gpu_scan_history(job_id TEXT PRIMARY KEY,attempt_id TEXT,result_sha TEXT,review_json TEXT,approval_json TEXT)")
+            c.execute("INSERT INTO gpu_scan_history VALUES(?,?,?,?,?)",(j,"b"*32,hashlib.sha256(raw).hexdigest(),raw.decode(), '[{"start_ms":11000,"end_ms":15000}]'))
+        self.assertEqual(original_scan(self.s,j),raw)
+        response=gpu_scan_json(j,self.s)
+        self.assertEqual(response.body,raw)
+        self.assertIn("gpu-scan-",response.headers["content-disposition"])
+        with self.assertRaises(HTTPException):original_scan(Store("other",self.base),j)
+        with self.assertRaises(HTTPException):original_scan(self.s,k)
+        with self.s.connect() as c:c.execute("UPDATE gpu_scan_history SET result_sha=? WHERE job_id=?",("0"*64,j))
+        with self.assertRaises(HTTPException) as e:original_scan(self.s,j)
+        self.assertEqual(e.exception.status_code,409)
+
     def test_library_rejects_drive_import(self):
         i=lib.create(self.s,"PC only")["id"]
         with self.assertRaises(HTTPException) as e:
