@@ -125,54 +125,53 @@
   });
   $("extractor-defaults-reset").onclick=()=>void saveDefaults({});
   api("/extractor-defaults").then(applyDefaults).catch(e=>setText("extractor-defaults-status",e.message));
-  const proxyForm=$("proxy-profile-form"), proxySelection=$("proxy-selection-form"), proxyFields=$("proxy-fields");
-  let proxyState=null, proxyBusy=false;
-  function profileOptions(el,placeholder,selected){
-    el.replaceChildren(new Option(placeholder,""));
-    for(const p of proxyState.profiles)el.add(new Option(p.name+" · "+p.host+":"+p.port,p.id));
-    el.value=selected||"";
-  }
-  function editProxy(){
-    const p=proxyState.profiles.find(x=>x.id===$("proxy-edit").value);
+  const proxyForm=$("proxy-profile-form"),proxyFields=$("proxy-fields");
+  let proxyState=null,proxyBusy=false,proxyEditId="";
+  function editProxy(p){
+    proxyEditId=p?p.id:"";
+    setText("proxy-form-title",p?"Edit Proxy Profile":"Add Proxy Profile");
     for(const k of ["name","host","port","username"])proxyForm.elements[k].value=p?String(p[k]):"";
     proxyForm.elements.password.value="";
     proxyForm.elements.password.placeholder=p&&p.has_password?"Blank retains saved password":"Optional password";
-    $("proxy-delete").disabled=!p;
+    $("proxy-cancel").hidden=!p;
   }
-  function applyProxy(state,editId=""){
+  function applyProxy(state){
     proxyState=state;
-    profileOptions($("proxy-edit"),"Add new profile",editId);
-    profileOptions(proxySelection.elements.primary_id,"Select profile",state.primary_id);
-    profileOptions(proxySelection.elements.fallback_id,"None",state.fallback_id);
-    proxySelection.elements.enabled.value=String(state.enabled);
-    editProxy();
-    proxyFields.disabled=false;
+    const rows=$("proxy-profiles");rows.replaceChildren();
+    setText("proxy-active-status",state.active_id?"Proxy required · Active":"Proxy required · No profile");
+    for(const p of state.profiles){
+      const active=p.id===state.active_id,tr=document.createElement("tr");
+      const info=document.createElement("td"),name=document.createElement("strong"),detail=document.createElement("div");
+      name.textContent=p.name;detail.className="studio-note";detail.textContent=p.host+":"+p.port+(p.has_password?" · Password saved":"");
+      info.append(name,detail);tr.append(info);
+      for(const value of [active?"Active · In use":"Standby",p.username||"—"]){const td=document.createElement("td");td.textContent=value;tr.append(td);}
+      const actions=document.createElement("td"),group=document.createElement("div");group.className="studio-actions";
+      function button(label,fn,cls="studio-secondary"){const b=document.createElement("button");b.type="button";b.className=cls;b.textContent=label;b.onclick=fn;group.append(b);}
+      const path="/youtube-proxy/profiles/"+encodeURIComponent(p.id);
+      if(!active)button("Activate",()=>proxyAction(()=>api(path+"/activate","POST")));
+      button("Test",()=>proxyAction(()=>api(path+"/test","POST"),true));
+      button("Edit",()=>editProxy(p));
+      button("Delete",()=>{if(window.confirm("Delete this proxy profile?"))void proxyAction(()=>api(path,"DELETE"));},"studio-danger");
+      actions.append(group);tr.append(actions);rows.append(tr);
+    }
+    if(!state.profiles.length){const tr=document.createElement("tr"),td=document.createElement("td");td.colSpan=4;td.textContent="No proxy saved. YouTube downloads are blocked until a profile is added.";tr.append(td);rows.append(tr);}
+    editProxy(null);
   }
-  async function proxyAction(fn){
+  async function proxyAction(fn,test=false){
     if(proxyBusy)return;
-    proxyBusy=true;proxyFields.disabled=true;setText("proxy-status","Saving…");
-    try{const state=await fn();applyProxy(state);setText("proxy-status","Saved. Applies to next YouTube download.");}
+    proxyBusy=true;proxyFields.disabled=true;setText("proxy-status",test?"Testing proxy…":"Saving…");
+    try{const state=await fn();if(test){setText("proxy-status","Proxy connected · Exit IP: "+state.exit_ip);}else{applyProxy(state);setText("proxy-status","Saved. Applies to next YouTube download.");}}
     catch(error){setText("proxy-status",error.message);}
     finally{proxyForm.elements.password.value="";proxyFields.disabled=false;proxyBusy=false;}
   }
-  $("proxy-edit").addEventListener("change",editProxy);
+  $("proxy-cancel").onclick=()=>editProxy(null);
   proxyForm.addEventListener("submit",event=>{
     event.preventDefault();
     const f=proxyForm.elements;
-    const data={id:$("proxy-edit").value,name:f.name.value.trim(),host:f.host.value.trim(),port:Number(f.port.value),username:f.username.value,password:f.password.value};
+    const data={id:proxyEditId,name:f.name.value.trim(),host:f.host.value.trim(),port:Number(f.port.value),username:f.username.value,password:f.password.value};
     void proxyAction(()=>api("/youtube-proxy/profiles","POST",data));
   });
-  proxySelection.addEventListener("submit",event=>{
-    event.preventDefault();
-    const f=proxySelection.elements;
-    const data={enabled:f.enabled.value==="true",primary_id:f.primary_id.value,fallback_id:f.fallback_id.value};
-    void proxyAction(()=>api("/youtube-proxy/selection","POST",data));
-  });
-  $("proxy-delete").addEventListener("click",()=>{
-    const id=$("proxy-edit").value;
-    if(id&&window.confirm("Delete this proxy profile?"))void proxyAction(()=>api("/youtube-proxy/profiles/"+encodeURIComponent(id),"DELETE"));
-  });
-  api("/youtube-proxy").then(state=>applyProxy(state)).catch(error=>setText("proxy-status",error.message));
+  api("/youtube-proxy").then(state=>{applyProxy(state);proxyFields.disabled=false;}).catch(error=>setText("proxy-status",error.message));
   const timer=setInterval(async()=>{if(!document.hidden&&!saving){try{controls(await api("/config"));}catch(e){startConfigDisabled=true;for(const a of ["start","stop","retry","pause","resume"])$("gpu-"+a).disabled=true;}}},10000);
   const statusTimer=setInterval(()=>refreshStatus(false),10000);
   window.addEventListener("pagehide",()=>{clearInterval(timer);clearInterval(statusTimer);},{once:true});
