@@ -1,7 +1,7 @@
 """ClipCutter-only lifecycle controller, adapted from Concat's journaled rules.
 
 Internal tick API, not started by the web process. No paid operations without a
-root-approved deployment, exact dedicated group and immutable image digest.
+root-approved deployment, exact dedicated group and trusted immutable image reference.
 """
 from datetime import datetime
 import fcntl
@@ -22,10 +22,9 @@ class SaladAPI:
     def __init__(self,cfg,key,*,transport=None):
         self.path=group_path(cfg)
         self.approved=os.environ.get("CLIPCUTTER_APPROVED_SALAD_GROUP","")
-        self.image=os.environ.get("CLIPCUTTER_APPROVED_GPU_IMAGE","")
+        self.image=True  # validate the live group against the trusted registry policy
         if (os.environ.get("CLIPCUTTER_LIFECYCLE_ENABLED")!="1" or not key or
-            not self.path or self.path!=self.approved or cfg.salad_container_group!="clipcutter-gpu" or
-            not re.fullmatch(r"ghcr\.io/dilshadshahsyed883-cmd/clipcutter-gpu-private-test@sha256:[a-f0-9]{64}",self.image)):
+            not self.path or self.path!=self.approved or cfg.salad_container_group!="clipcutter-gpu"):
             raise LifecycleError("Live lifecycle is not authorized")
         self.key=key
         self.client=httpx.Client(timeout=httpx.Timeout(8,connect=3),follow_redirects=False,trust_env=False,transport=transport)
@@ -134,7 +133,7 @@ class Lifecycle:
             # Only sleep after a fresh, confirmed stopped observation with no pending
             # group changes or unsafe auto-start/scaling configuration.
             self.confirmed_stopped=(state=="stopped" and not group.get("pending_change")
-                                    and reason in (None,"approved_gpu_image_mismatch"))
+                                    and reason is None)
             if reason:return done(reason)
             if group.get("pending_change"):return done("group_change_pending")
             if state=="stopped":
@@ -167,7 +166,7 @@ class Lifecycle:
             r["latest_update"]=updated
             stage=inst.get("state")
             if stage=="running" and inst.get("ready") is True:
-                caps=self.worker.capabilities() # exact worker source + protocol + authenticated health
+                caps=self.worker.capabilities() # authenticated worker source identity + protocol + health
                 record_startup(self.store,caps,now,r.get("start_requested_at") if r.get("start_intent") else None)
                 r.pop("start_requested_at",None)
                 r.update(start_intent=False,attempts=0,accepted=True,progress=100,

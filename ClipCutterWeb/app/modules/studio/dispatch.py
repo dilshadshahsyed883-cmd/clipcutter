@@ -50,8 +50,8 @@ class WorkerClient:
             not u.hostname.endswith(".salad.cloud") or u.username is not None or u.password is not None or
             u.port not in (None,443) or u.path not in ("","/") or u.query or u.fragment):
             raise DispatchError("Worker gateway must match approved HTTPS Salad origin")
-        if not re.fullmatch(r"[a-f0-9]{40}",expected_sha) or len(worker_key)<32 or not salad_key:
-            raise DispatchError("Worker SHA and independent credentials required")
+        if (expected_sha is not None and not re.fullmatch(r"[a-f0-9]{40}",expected_sha)) or len(worker_key)<32 or not salad_key:
+            raise DispatchError("Valid optional worker SHA and independent credentials required")
         self.origin=gateway.rstrip("/");self.expected_sha=expected_sha
         self.client=httpx.Client(base_url=self.origin,timeout=httpx.Timeout(45,connect=5),
             follow_redirects=False,trust_env=False,transport=transport,
@@ -77,7 +77,9 @@ class WorkerClient:
             raise DispatchError("Worker transfer interrupted or invalid response; retain attempt") from None
     def capabilities(self):
         x=self.request("GET","/api/capabilities")
-        if (x.get("source_sha")!=self.expected_sha or x.get("contract_version")!=2 or
+        source=x.get("source_sha")
+        if (not isinstance(source,str) or not re.fullmatch(r"[a-f0-9]{40}",source) or
+            (self.expected_sha is not None and source!=self.expected_sha) or x.get("contract_version")!=2 or
             x.get("transport")!="verified-chunks-v1" or x.get("chunk_bytes")!=CHUNK or
             x.get("ready") is not True or x.get("dispatch_enabled") is not True or (type(x.get("concurrency")) is not int or x["concurrency"] not in (1,2))):
             raise DispatchError("Approved worker version not ready")
@@ -172,7 +174,7 @@ class Dispatcher:
             current=self.store.row(c,jid)
             if current["state"]!="failed":raise DispatchError("Retry state changed")
             c.execute("INSERT OR IGNORE INTO gpu_attempt_history VALUES (?,?,?,?)",(a,jid,"failed",int(time.time())))
-            changed=c.execute("UPDATE gpu_attempts SET attempt_id=?,phase='new',result_sha=NULL,worker_sha=?,gateway=? WHERE job_id=? AND attempt_id=? AND phase='failed_clean'",(uuid4().hex,self.client.expected_sha,self.client.origin,jid,a)).rowcount
+            changed=c.execute("UPDATE gpu_attempts SET attempt_id=?,phase='new',result_sha=NULL,worker_sha=?,gateway=? WHERE job_id=? AND attempt_id=? AND phase='failed_clean'",(uuid4().hex,self.client.expected_sha or "",self.client.origin,jid,a)).rowcount
             if changed!=1:raise DispatchError("Retry attempt changed")
             c.execute("UPDATE requests SET state='ready',progress=100,message='Verified inputs retained; GPU retry queued',updated_at=? WHERE id=? AND owner=?",(int(time.time()),jid,self.store.owner))
             c.execute("DELETE FROM gpu_commands WHERE job_id=? AND action='retry'",(jid,))
@@ -221,7 +223,7 @@ class Dispatcher:
             if self.store.row(c,jid)["state"]!="ready" or (not allow_during_intake and self._pending(c)):raise DispatchError("Intake/queue state changed")
             if c.execute("SELECT 1 FROM gpu_attempts WHERE job_id=?",(jid,)).fetchone():return
             c.execute("INSERT INTO gpu_attempts VALUES (?,?,?,?,?,?,?,NULL,NULL)",
-                      (jid,uuid4().hex,canonical(m).decode(),canonical(mapping).decode(),"vps_new" if local_export else "new",self.client.expected_sha,self.client.origin))
+                      (jid,uuid4().hex,canonical(m).decode(),canonical(mapping).decode(),"vps_new" if local_export else "new",self.client.expected_sha or "",self.client.origin))
     def tick(self,jid,*,allow_start=True,allow_during_intake=False,render_limit=1,observe_only=False,may_start=None):
         if not ID.fullmatch(jid):raise DispatchError("Invalid job id")
         locks=safe_dir(self.store.root/"dispatch-locks")
@@ -243,7 +245,7 @@ class Dispatcher:
             a=row["attempt_id"];m=json.loads(row["manifest"])
             if row["phase"]=="failed_clean" and command=="retry":
                 return self.retry_failed(jid,row,m)
-            if (row["gateway"],row["worker_sha"])!=(self.client.origin,self.client.expected_sha):
+            if row["gateway"]!=self.client.origin:
                 raise DispatchError("Worker configuration changed; reconcile recorded attempt")
             if row["phase"]=="new" and command=="cancel":
                 with self.store.connect() as c:
@@ -255,6 +257,12 @@ class Dispatcher:
                 return "cancelled_clean"
             if row["phase"] in ("review_ready","acknowledged","failed_clean","cancelled_clean") and not command:return row["phase"]
             caps=self.client.capabilities()
+            source=caps.get("source_sha",self.client.expected_sha)
+            if not isinstance(source,str) or not re.fullmatch(r"[a-f0-9]{40}",source):
+                raise DispatchError("Invalid authenticated worker source identity")
+            # Only unsubmitted attempts can follow a new worker image.
+            if row["phase"]!="new" and row["worker_sha"]!=source:
+                raise DispatchError("Worker configuration changed; reconcile recorded attempt")
             if row["phase"] in ("failed","cancelled"):
                 remote=self.client.status(a);self._validate(remote,row,m)
                 if remote.get("state")!=row["phase"]:raise DispatchError("Terminal attempt status changed")
@@ -271,7 +279,11 @@ class Dispatcher:
                 with self.store.admission() if may_start else nullcontext():
                     if may_start and not may_start():return "paused"
                     if self.command(jid)=="cancel":return "cancel_pending"
-                    self._phase(jid,"create_intent")
+                    with self.store.connect() as c:
+                        c.execute("BEGIN IMMEDIATE")
+                        changed=c.execute("UPDATE gpu_attempts SET phase='create_intent',worker_sha=? WHERE job_id=? AND attempt_id=? AND phase='new'",(source,jid,a)).rowcount
+                        if changed!=1:raise DispatchError("GPU attempt changed before create")
+                    row["worker_sha"]=source
                     remote=self.client.create(a,m)
             else:remote=self.client.status(a)
             self._validate(remote,row,m)

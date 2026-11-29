@@ -6,6 +6,7 @@ START/STOP/REALLOCATE until a single verified dispatcher owns these operations.
 import json
 import math
 import os
+import re
 import time
 from email.utils import parsedate_to_datetime
 from urllib.parse import urlsplit
@@ -80,6 +81,8 @@ def scheduled_scaling_disabled(group):
         return True
     return bool(actions) and all(v==[] for v in actions)
 
+TRUSTED_GPU_IMAGE = r"ghcr\.io/dilshadshahsyed883-cmd/clipcutter-gpu-private-test(?:@sha256:[a-f0-9]{64}|:[a-f0-9]{40})"
+
 def group_blocker(group, approved_image=None):
     if type(group.get("replicas")) is not int or group["replicas"]!=1:
         return "requires_one_replica"
@@ -87,8 +90,12 @@ def group_blocker(group, approved_image=None):
         return "disable_salad_autostart"
     if not scheduled_scaling_disabled(group):
         return "scheduled_scaling_active_or_unverified"
-    if approved_image is not None and group.get("container",{}).get("image")!=approved_image:
-        return "approved_gpu_image_mismatch"
+    # Permit rotating immutable candidates only in the dedicated registry.
+    if approved_image is not None:
+        container=group.get("container")
+        image=container.get("image") if isinstance(container,dict) else None
+        if not isinstance(image,str) or not re.fullmatch(TRUSTED_GPU_IMAGE,image):
+            return "untrusted_gpu_image"
     return None
 
 def group_path(cfg):
@@ -200,7 +207,7 @@ def read_status(cfg, key):
     try:
         with httpx.Client(timeout=httpx.Timeout(8, connect=3), follow_redirects=False, trust_env=False) as client:
             group = _salad_get(client, path, key)
-            approved=os.environ.get("CLIPCUTTER_APPROVED_GPU_IMAGE")
+            approved=True if os.environ.get("CLIPCUTTER_APPROVED_SALAD_GROUP") or os.environ.get("CLIPCUTTER_APPROVED_GPU_IMAGE") else None
             result=status_view(group,approved)
             if result["status"] in ("running","deploying"):
                 instances=_salad_get(client,path+"/instances",key).get("instances")
