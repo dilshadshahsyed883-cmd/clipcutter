@@ -126,3 +126,5 @@
 .studio-job-body{border-top:1px solid #dce3ef;padding:12px;min-width:0}
 .studio-job-download{display:inline-flex;align-items:center;text-decoration:none;border-radius:8px;padding:8px 12px;font-weight:600;font-size:13px}
 .studio-job-actions{gap:7px}
+
+.studio-job-download[aria-disabled=true]{opacity:.5;cursor:not-allowed}
