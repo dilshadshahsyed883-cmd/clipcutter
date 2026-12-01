@@ -2,6 +2,17 @@
  const $=id=>document.getElementById(id), root=$("studio"), form=$("studio-form"), kind=root.dataset.kind;
  let csrf=null, key=null, lastPayload=null, saving=false, refreshing=false, selected=null, seq=0;
  const status=$("studio-status");
+ const jobLabels=new Map();
+ function displayJobId(job){
+   if(job.input?.source_kind==="youtube"){
+     try{
+       const source=new URL(job.input.source);
+       const id=source.searchParams.get("v");
+       if(source.hostname==="www.youtube.com"&&source.pathname==="/watch"&&/^[A-Za-z0-9_-]{11}$/.test(id||""))return id;
+     }catch{}
+   }
+   return job.id.slice(0,8);
+ }
  const extras=new Set();
  let defaultsReady=kind!=="extractor";
  form.addEventListener("invalid",e=>{const section=e.target.closest("details");if(section)section.open=true;},true);
@@ -80,7 +91,7 @@
    const fingerprint=JSON.stringify([p,chosen?.id||null]);
    if(lastPayload!==fingerprint||!key){key=crypto.randomUUID().replaceAll("-","");lastPayload=fingerprint;}
    saving=true;$("save-request").disabled=true;status.textContent="Saving request…";
-   try{const r=chosen?await api("/identity-requests","POST",{identity_id:chosen.id,request:{...p,request_id:key}}):await api("/requests","POST",{...p,request_id:key});status.textContent="Saved "+r.id.slice(0,8)+" — "+r.message;key=null;setView("queue");await refresh();}
+   try{const r=chosen?await api("/identity-requests","POST",{identity_id:chosen.id,request:{...p,request_id:key}}):await api("/requests","POST",{...p,request_id:key});status.textContent="Saved "+displayJobId(r)+" — "+r.message;key=null;setView("queue");await refresh();}
    catch(err){status.textContent=err.message;}finally{saving=false;$("save-request").disabled=false;}
  });
  let selectedIdentity=null,libraryItems=[],libraryBusy=false;
@@ -213,7 +224,7 @@
    video.pause();video.removeAttribute("src");video.load();video.hidden=true;list.replaceChildren();$("output-status").textContent="Loading…";
    try{const data=await api("/requests/"+job+"/outputs");if(stamp!==seq)return;
      const clips=data.outputs.filter(f=>f.media_type==="video/mp4"),known=clips.every(f=>Number.isFinite(f.duration_ms));
-     $("output-status").textContent=data.outputs.length?(kind==="extractor"?(data.identity?data.identity+" · ":"")+clips.length+" clips"+(known&&clips.length?" · "+(clips.reduce((n,f)=>n+f.duration_ms,0)/1000).toFixed(2)+" seconds":"")+" · ":"")+"Verified files for "+job.slice(0,8):"No verified outputs available for this request.";
+     $("output-status").textContent=data.outputs.length?(kind==="extractor"?(data.identity?data.identity+" · ":"")+clips.length+" clips"+(known&&clips.length?" · "+(clips.reduce((n,f)=>n+f.duration_ms,0)/1000).toFixed(2)+" seconds":"")+" · ":"")+"Verified files for "+(jobLabels.get(job)||job.slice(0,8)):"No verified outputs available for this request.";
      if(kind==="extractor"){$("output-controls").hidden=!clips.length;$("output-delete-selected").disabled=!data.editable;}
      for(const file of data.outputs){const row=put("div","");row.className="studio-output";const id=file.id||file.name;
        if(kind==="extractor"&&file.media_type==="video/mp4"){const check=document.createElement("input");check.type="checkbox";check.dataset.output="";check.value=id;check.setAttribute("aria-label","Select "+file.name);row.append(check);}
@@ -359,8 +370,9 @@
        actions.className="studio-actions studio-job-actions";actions.append(json,zip,remove);header.append(toggle,actions);card.append(header,body);
        row={card,body,toggle,json,zip,remove};outputJobRows.set(job.id,row);
      }
-     const label=(job.identity_name?job.identity_name+" · ":"Job ")+job.id.slice(0,8)+" · "+(job.clip_count??0)+" clips"+(Number.isFinite(job.clip_duration_ms)?" · "+(job.clip_duration_ms/1000).toFixed(2)+" s":"");
+     const label=(job.identity_name?job.identity_name+" · ":"Job ")+displayJobId(job)+" · "+(job.clip_count??0)+" clips"+(Number.isFinite(job.clip_duration_ms)?" · "+(job.clip_duration_ms/1000).toFixed(2)+" s":"");
      if(row.toggle.textContent!==label)row.toggle.textContent=label;
+     row.toggle.title="Request ID: "+job.id;
      if(job.gpu_scan_available){row.json.href="/api/v1/studio/requests/"+job.id+"/gpu-scan-json";row.json.removeAttribute("aria-disabled");row.json.title="Original GPU scan result (source timestamps)";}else{row.json.removeAttribute("href");row.json.setAttribute("aria-disabled","true");row.json.title="No retained GPU scan for this job";}
      row.remove.disabled=deleting.has(job.id)||Boolean(job.gpu_command)||Boolean(job.gpu_phase&&!["acknowledged","failed_clean","cancelled_clean","vps_failed","vps_cancelled"].includes(job.gpu_phase));
      // Append only when order changes; never detach an expanded playing video during polling.
@@ -389,6 +401,7 @@
  async function refresh(){
    if(refreshing||document.hidden)return;refreshing=true;
    try{const data=await api("/requests?kind="+kind),rows=$("request-rows");rows.replaceChildren();queueState(data.paused,data.requests);
+     jobLabels.clear();for(const job of data.requests)jobLabels.set(job.id,displayJobId(job));
      const complete=data.requests.filter(j=>j.state==="completed"&&!deleted.has(j.id));
      if(kind==="extractor")renderOutputJobs(complete);
      else{
@@ -402,7 +415,8 @@
        if(kind==="extractor"){
          tr.className="studio-queue-job";
          const info=document.createElement("div");info.className="studio-queue-job-info";
-         const title=put("strong",(job.identity_name?job.identity_name+" · ":"Job ")+job.id.slice(0,8));
+         const title=put("strong",(job.identity_name?job.identity_name+" · ":"Job ")+displayJobId(job));
+         title.title="Request ID: "+job.id;
          const detail=put("p",label.charAt(0).toUpperCase()+label.slice(1)+(job.state!=="completed"&&job.progress!==null?" · "+job.progress+"%":""));
          detail.className="studio-note";info.append(title,detail);
          if(job.state!=="completed"&&job.message){const message=put("p",job.message);message.className="studio-note";info.append(message);}

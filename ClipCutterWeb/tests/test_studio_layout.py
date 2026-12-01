@@ -136,6 +136,15 @@ class StudioLayoutTests(unittest.TestCase):
         self.assertIn('name="dominant_face_ratio"',html)
         self.assertNotIn('name="dominant_face_ratio"',env.get_template("studio.html").render(page={"key":"extractor","title":"Extractor"}))
 
+    def test_youtube_batch_display_id(self):
+        js=(ROOT/"app/static/studio.js").read_text()
+        self.assertIn('job.input?.source_kind==="youtube"',js)
+        self.assertIn('source.searchParams.get("v")',js)
+        self.assertIn('return job.id.slice(0,8)',js)
+        self.assertEqual(js.count('job.identity_name+" · ":"Job ")+displayJobId(job)'),2)
+        self.assertIn('tr.dataset.requestId=job.id',js)
+        self.assertIn('downloadZip(job.id,true,zip)',js)
+
     def test_extractor_concat_queue_layout(self):
         env=Environment(loader=FileSystemLoader(ROOT/"app/templates"))
         html=env.get_template("studio.html").render(page={"key":"extractor","title":"Clip Extractor"})
