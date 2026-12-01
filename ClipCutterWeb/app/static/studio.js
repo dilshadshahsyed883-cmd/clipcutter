@@ -2,6 +2,26 @@
  const $=id=>document.getElementById(id), root=$("studio"), form=$("studio-form"), kind=root.dataset.kind;
  let csrf=null, key=null, lastPayload=null, saving=false, refreshing=false, selected=null, seq=0;
  const status=$("studio-status");
+ const busyControls=new WeakMap();
+ function spin(el,label){
+   if(busyControls.has(el))return false;
+   busyControls.set(el,el.textContent);el.setAttribute("aria-busy","true");el.textContent=label;el.disabled=true;return true;
+ }
+ function unspin(el,disabled=false){
+   if(!busyControls.has(el))return;
+   el.textContent=busyControls.get(el);busyControls.delete(el);el.removeAttribute("aria-busy");el.disabled=disabled;
+ }
+ async function downloadFile(url,name,trigger,note){
+   if(!spin(trigger,"Downloading…"))return;
+   try{
+     const response=await fetch(url,{credentials:"same-origin",cache:"no-store"});
+     if(!response.ok){const body=await response.json().catch(()=>({}));throw Error(body.detail||"Download unavailable");}
+     const blob=URL.createObjectURL(await response.blob()),a=document.createElement("a");
+     a.href=blob;a.download=name;document.body.append(a);a.click();a.remove();
+     setTimeout(()=>URL.revokeObjectURL(blob),60000);
+   }catch(err){note.textContent=err.message;}
+   finally{unspin(trigger);}
+ }
  const jobLabels=new Map(), latestJobs=new Map();
  function displayJobId(job){
    if(job.batch_name)return job.batch_name;
@@ -91,9 +111,9 @@
    if(kind==="extractor"&&!chosen&&p.settings.mode==="reference"){status.textContent="Choose or upload a reference image.";return;}
    const fingerprint=JSON.stringify([p,chosen?.id||null]);
    if(lastPayload!==fingerprint||!key){key=crypto.randomUUID().replaceAll("-","");lastPayload=fingerprint;}
-   saving=true;$("save-request").disabled=true;status.textContent="Saving request…";
-   try{const r=chosen?await api("/identity-requests","POST",{identity_id:chosen.id,request:{...p,request_id:key}}):await api("/requests","POST",{...p,request_id:key});status.textContent="Saved "+displayJobId(r)+" — "+r.message;key=null;setView("queue");await refresh();}
-   catch(err){status.textContent=err.message;}finally{saving=false;$("save-request").disabled=false;}
+   saving=true;spin($("save-request"),"Saving…");status.textContent="Saving request…";
+   try{const r=chosen?await api("/identity-requests","POST",{identity_id:chosen.id,request:{...p,request_id:key}}):await api("/requests","POST",{...p,request_id:key});status.textContent="Saved "+displayJobId(r)+" — "+r.message;key=null;lastPayload=null;if(kind==="extractor"&&form.elements.source.value.trim()===p.input.source){form.elements.source.value="";syncSource();}setView("queue");if(kind==="extractor")form.elements.source.focus();await refresh();}
+   catch(err){status.textContent=err.message;}finally{saving=false;unspin($("save-request"),libraryBusy||!defaultsReady);}
  });
  let selectedIdentity=null,libraryItems=[],libraryBusy=false;
  function button(label,fn){const b=put("button",label);b.type="button";b.className="studio-secondary";b.onclick=fn;return b;}
@@ -129,14 +149,14 @@
    dialog.addEventListener("cancel",e=>{if(renameBusy)e.preventDefault();});
    form.addEventListener("submit",async e=>{
      e.preventDefault();if(renameBusy||!renameTarget)return;
-     renameBusy=true;save.disabled=cancel.disabled=true;
+     renameBusy=true;spin(save,"Saving…");cancel.disabled=true;
      try{
        const data=await api("/requests/"+renameTarget+"/batch-name","PATCH",{name:$("batch-rename-name").value.trim()});
        const job=latestJobs.get(renameTarget);
        if(job){job.batch_name=data.batch_name;jobLabels.set(job.id,displayJobId(job));}
        dialog.close();status.textContent="Batch name saved.";await refresh();
      }catch(err){$("batch-rename-note").textContent=err.message;}
-     finally{renameBusy=false;save.disabled=cancel.disabled=false;}
+     finally{renameBusy=false;unspin(save);cancel.disabled=false;}
    });
  }
  function referenceBusy(busy){
@@ -163,18 +183,18 @@
    $("reference-delete-cancel").onclick=chooseReference;
    $("reference-delete-confirm").onclick=async()=>{
      if(saving||libraryBusy||!selectedIdentity)return;
-     const id=selectedIdentity.id;referenceBusy(true);
+     const id=selectedIdentity.id;referenceBusy(true);spin($("reference-delete-confirm"),"Deleting…");
      try{await api("/identities/"+id,"DELETE");await loadLibrary("");status.textContent="Saved reference removed.";}
-     catch(e){status.textContent=e.message;chooseReference();}finally{referenceBusy(false);}
+     catch(e){status.textContent=e.message;chooseReference();}finally{unspin($("reference-delete-confirm"));referenceBusy(false);}
    };
  }
  function outputSelection(){return [...$("output-list").querySelectorAll("input[data-output]:checked")].map(x=>x.value);}
  async function manageOutput(job,data){
-   const note=$("output-status");try{await api("/requests/"+job+"/outputs/manage","POST",data);if(selected===job)await showOutputs(job);await refresh();}catch(e){note.textContent=e.message;}
+   const note=$("output-status"),trigger=$("output-delete-selected");if(!spin(trigger,"Deleting…"))return;try{await api("/requests/"+job+"/outputs/manage","POST",data);if(selected===job)await showOutputs(job);await refresh();}catch(e){note.textContent=e.message;}finally{unspin(trigger);}
  }
  async function downloadZip(job,all=false,trigger=$("output-zip")){
    const note=all?$("output-job-status"):$("output-status");
-   trigger.disabled=true;
+   if(!spin(trigger,"Downloading…"))return;
    try{
      const ids=all?(await api("/requests/"+job+"/outputs")).outputs.filter(f=>f.media_type==="video/mp4").map(f=>f.id||f.name):outputSelection();
      if(!ids.length){note.textContent="No clips selected or available.";return;}
@@ -183,7 +203,7 @@
      const r=await fetch("/api/v1/studio/requests/"+job+"/outputs/zip",{method:"POST",headers:{"X-CSRF-Token":csrf,"Content-Type":"application/json"},body:JSON.stringify({ids}),credentials:"same-origin"});
      if(!r.ok){const d=await r.json().catch(()=>({}));throw Error(d.detail||"ZIP unavailable");}
      const url=URL.createObjectURL(await r.blob()),a=put("a","Download");a.href=url;a.download="clips-"+job.slice(0,8)+".zip";document.body.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),60000);note.textContent="ZIP prepared.";
-   }catch(e){note.textContent=e.message;}finally{trigger.disabled=false;}
+   }catch(e){note.textContent=e.message;}finally{unspin(trigger);}
  }
  if(kind==="extractor"){
    $("output-select-all").onclick=()=>$("output-list").querySelectorAll("input[data-output]").forEach(x=>x.checked=true);
@@ -255,7 +275,7 @@
      for(const file of data.outputs){const row=put("div","");row.className="studio-output";const id=file.id||file.name;
        if(kind==="extractor"&&file.media_type==="video/mp4"){const check=document.createElement("input");check.type="checkbox";check.dataset.output="";check.value=id;check.setAttribute("aria-label","Select "+file.name);row.append(check);}
        row.append(put("span",file.name+" · "+(file.size/1024**2).toFixed(2)+" MiB"+(Number.isFinite(file.duration_ms)?" · "+(file.duration_ms/1000).toFixed(2)+" s":"")));
-       const href="/api/v1/studio/requests/"+job+"/outputs/"+encodeURIComponent(id),a=put("a","Download");a.href=href;row.append(a);
+       const href="/api/v1/studio/requests/"+job+"/outputs/"+encodeURIComponent(id),a=put("a","Download");a.href=href;a.addEventListener("click",event=>{event.preventDefault();void downloadFile(href,file.name,a,$("output-status"));});row.append(a);
        if(file.media_type==="video/mp4"){
          const preview=()=>{video.src=href+"?preview=true";video.hidden=false;video.scrollIntoView({block:"nearest"});};
          if(kind==="extractor"){
@@ -337,13 +357,14 @@
      $("review-add").onclick=()=>{fields(rows,["Start (s)","End (s)"],[0,Math.min(2,data.duration_ms/1000)],1000);drawReviewTimeline();};
      approve.disabled=!data.ready_for_approval;
      approve.onclick=async()=>{
-       approve.disabled=true;
+       if(!spin(approve,"Approving…"))return;
+       let approved=false;
        try{
          const ranges=values("review-ranges").map(([a,b])=>({start_ms:Math.round(a*1000),end_ms:Math.round(b*1000)}));
          if(!ranges.length||ranges.some(r=>!Number.isFinite(r.start_ms)||!Number.isFinite(r.end_ms)||r.start_ms<0||r.end_ms<=r.start_ms||r.end_ms>data.duration_ms))throw Error("Enter valid source ranges");
          await api("/requests/"+job+"/review","POST",{scan_sha256:data.scan_sha256,ranges});
-         resetReviewPreview();note.textContent="Approved; export queued.";await refresh();
-       }catch(e){note.textContent=e.message;approve.disabled=false;}
+         approved=true;resetReviewPreview();note.textContent="Approved; export queued.";await refresh();
+       }catch(e){note.textContent=e.message;}finally{unspin(approve,approved);}
      };
    }catch(e){note.textContent=e.message;}
  }
@@ -408,11 +429,17 @@
      e.preventDefault();if(bulkBusy||!bulkSnapshot||submit.disabled)return;
      if(bulkMode==="download"){
        const layout=new FormData(e.currentTarget).get("zip_layout");
-       const a=put("a","Download");a.href="/api/v1/studio/outputs/bulk/zip?layout="+encodeURIComponent(layout);
-       a.download="all-clips-"+layout+".zip";document.body.append(a);a.click();a.remove();
-       $("output-job-status").textContent="Complete ZIP requested. Check browser downloads.";dialog.close();return;
+       bulkBusy=true;spin(submit,"Preparing ZIP…");cancel.disabled=true;
+       try{
+         const ready=await api("/outputs/bulk/prepare","POST",{layout});
+         const a=put("a","Download");a.href="/api/v1/studio/outputs/bulk/zip/"+encodeURIComponent(ready.token);
+         a.download="all-clips-"+layout+".zip";document.body.append(a);a.click();a.remove();
+         $("output-job-status").textContent="ZIP ready. Download continues in your browser.";dialog.close();
+       }catch(err){note.textContent=err.message;}
+       finally{bulkBusy=false;unspin(submit);cancel.disabled=false;}
+       return;
      }
-     bulkBusy=true;submit.disabled=true;cancel.disabled=true;
+     bulkBusy=true;spin(submit,"Deleting…");cancel.disabled=true;
      try{
        const result=await api("/outputs/bulk/delete","POST",{confirmation:"delete_all",snapshot:bulkSnapshot.snapshot});
        for(const id of result.deleted_ids)deleted.add(id);
@@ -421,7 +448,7 @@
        $("output-job-status").textContent=result.deleted_ids.length+" completed jobs removed. VPS storage cleanup queued."+(result.held_jobs?" "+result.held_jobs+" awaiting acknowledgement retained.":"");
        dialog.close();await refresh();
      }catch(err){note.textContent=err.message+" Close and reopen to check the latest outputs.";}
-     finally{bulkBusy=false;cancel.disabled=false;}
+     finally{bulkBusy=false;unspin(submit);cancel.disabled=false;}
    });
  }
  function renderOutputJobs(jobs){
@@ -441,6 +468,7 @@
        const toggle=button("",()=>{if(selected===job.id)collapseOutputJob();else showOutputs(job.id);});
        toggle.className="studio-job-toggle";toggle.setAttribute("aria-expanded","false");toggle.setAttribute("aria-controls",body.id);
        const json=put("a","Download JSON");json.className="studio-secondary studio-job-download";json.href="/api/v1/studio/requests/"+job.id+"/gpu-scan-json";json.title="Original GPU scan result (source timestamps)";
+       json.addEventListener("click",event=>{event.preventDefault();if(json.getAttribute("aria-disabled")==="true")return;void downloadFile(json.href,"gpu-scan-"+job.id.slice(0,8)+".json",json,$("output-job-status"));});
        const zip=button("Download ZIP",()=>downloadZip(job.id,true,zip));
        const remove=button("Delete",()=>deleteJob(job,remove,$("output-job-status")));remove.className="studio-danger";
        const rename=button("Rename",()=>openBatchRename(job));
@@ -459,7 +487,7 @@
  }
  async function deleteJob(job,remove,note){
    if(deleting.has(job.id)||deleted.has(job.id))return;
-   deleting.add(job.id);remove.disabled=true;remove.textContent="Deleting…";
+   deleting.add(job.id);spin(remove,"Deleting…");
    try{
      await api("/requests/"+job.id,"DELETE");
      deleted.add(job.id);
@@ -472,8 +500,8 @@
        if(selected===job.id){selected=null;++seq;$("person-results").replaceChildren();$("output-list").replaceChildren();const video=$("output-preview");video.pause();video.removeAttribute("src");video.load();video.hidden=true;}
      }
      note.textContent="Request deleted.";await refresh();
-   }catch(err){note.textContent=err.message;remove.disabled=false;remove.textContent="Delete";}
-   finally{deleting.delete(job.id);if(!deleted.has(job.id))await refresh();}
+   }catch(err){note.textContent=err.message;}
+   finally{unspin(remove);deleting.delete(job.id);if(!deleted.has(job.id))await refresh();}
  }
  function orderedQueueJobs(jobs){
    if(kind!=="extractor")return jobs;
@@ -534,7 +562,7 @@
          if(job.state==="failed"&&["failed","failed_clean","vps_failed"].includes(job.gpu_phase))actions.append(gpuAction(job.gpu_phase==="vps_failed"?"Retry VPS":"Retry GPU","retry"));
        }
        if(!job.gpu_command&&!gpuUploading&&(!job.gpu_phase||["acknowledged","failed_clean","cancelled_clean","vps_failed","vps_cancelled"].includes(job.gpu_phase))&&["awaiting_input","ready","failed","cancelled","completed"].includes(job.state)){
-         const remove=button(deleting.has(job.id)?"Deleting…":"Delete",()=>deleteJob(job,remove,status));
+         const remove=button(deleting.has(job.id)?"Deleting…":"Delete",()=>deleteJob(job,remove,status));if(deleting.has(job.id))remove.setAttribute("aria-busy","true");
          remove.disabled=deleting.has(job.id);if(kind==="extractor")remove.className="studio-danger";actions.append(remove);
        }
        if(job.state==="awaiting_input")actions.append(button("Cancel",async()=>{try{await api("/requests/"+job.id+"/cancel","POST");await refresh();if(selected===job.id)await showOutputs(job.id);}catch(err){status.textContent=err.message;}}));
@@ -625,7 +653,16 @@
    }
     queueState(queueConfig?.scheduler?.paused??paused,jobs);
  }
- async function queueCommand(action){if(queueBusy)return;queueBusy=true;$("queue-pause").disabled=$("queue-resume").disabled=true;try{const data=await api("/queue/"+action,"POST");queueBusy=false;queueState(data.paused);status.textContent=data.paused?"Queue paused; active work may finish.":"Queue resumed";}catch(err){status.textContent=err.message;}finally{queueBusy=false;await refresh();}}
+ async function queueCommand(action){
+   if(queueBusy)return;const trigger=$("queue-"+action);
+   if(trigger.disabled)return;
+   const wasPaused=$("queue-resume").disabled===false;
+   queueBusy=true;spin(trigger,action==="pause"?"Pausing…":"Resuming…");$("queue-pause").disabled=$("queue-resume").disabled=true;
+   let paused=wasPaused;
+   try{const data=await api("/queue/"+action,"POST");paused=data.paused;status.textContent=data.paused?"Queue paused; active work may finish.":"Queue resumed";}
+   catch(err){status.textContent=err.message;}
+   finally{queueBusy=false;unspin(trigger);queueState(paused);await refresh();}
+ }
  $("queue-pause").onclick=()=>queueCommand("pause");$("queue-resume").onclick=()=>queueCommand("resume");
  setView("new");
  if(kind==="extractor"){referenceBusy(true);for(const k of ["cut_mode","include_audio","auto_approve_export"])form.elements[k].disabled=true;api("/extractor-defaults").then(cfg=>{

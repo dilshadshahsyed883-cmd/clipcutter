@@ -68,12 +68,12 @@ class StudioLayoutTests(unittest.TestCase):
 
     def test_start_worker_requires_stopped_group(self):
         js=(ROOT/"app/static/gpu.js").read_text()
-        self.assertIn('workerGroupStatus!=="stopped"',js)
-        self.assertIn('startConfigDisabled=disabled||s.action==="start";updateStart();',js)
-        self.assertIn('workerGroupStatus=result.status;updateStart();',js)
-        self.assertIn('workerGroupStatus=null;updateStart();',js)
-        self.assertIn('workerGroupStatus=null;apply(cfg);',js)
-        self.assertIn('else setDisabled("gpu-"+action,disabled);',js)
+        self.assertIn('start:status==="stopped"',js)
+        self.assertIn('pending==="stop"||status==="stopping"',js)
+        self.assertIn('if(pending==="start")return {start:false,stop:true}',js)
+        self.assertIn('workerGroupStatus=result.status;workerObservedAt=result.observed_at??null;updatePower();',js)
+        self.assertIn('workerGroupStatus=null;workerObservedAt=null;updatePower();',js)
+        self.assertIn('if(acting||trigger.disabled)return',js)
 
     def test_delete_without_browser_popup(self):
         js=(ROOT/"app/static/studio.js").read_text()
@@ -108,7 +108,8 @@ class StudioLayoutTests(unittest.TestCase):
         self.assertIn('value="single"',html)
         self.assertIn('value="separate"',html)
         js=(ROOT/"app/static/studio.js").read_text()
-        self.assertIn("/outputs/bulk/zip?layout=",js)
+        self.assertIn('api("/outputs/bulk/prepare","POST",{layout})',js)
+        self.assertIn("/outputs/bulk/zip/",js)
         self.assertIn('confirmation:"delete_all"',js)
 
     def test_completed_jobs_expand_inline(self):

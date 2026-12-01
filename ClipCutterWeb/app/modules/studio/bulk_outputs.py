@@ -10,6 +10,7 @@ import shutil
 import tempfile
 import time
 from typing import Literal
+from uuid import uuid4
 import zipfile
 from fastapi import HTTPException
 from pydantic import Field
@@ -20,6 +21,9 @@ from .output_names import init
 from .completed_cleanup import ID,remove_dir
 
 log=logging.getLogger(__name__)
+
+class PrepareZip(Strict):
+    layout: Literal["single","separate"]="single"
 
 class DeleteAll(Strict):
     confirmation: Literal["delete_all"]
@@ -108,6 +112,29 @@ def make_all_zip(s,layout):
             return p
         except Exception:
             p.unlink(missing_ok=True);raise
+
+def prepare_zip(s,layout):
+    root=safe_dir(s.root/"output-zips")
+    # Reclaim abandoned prepared downloads after a day, not active transfers.
+    for p in root.glob("prepared-*.zip"):
+        if re.fullmatch(r"prepared-[a-f0-9]{32}-(single|separate)\.zip",p.name) and not p.is_symlink() and p.is_file() and time.time()-p.stat().st_mtime>86400:
+            p.unlink(missing_ok=True)
+    path=make_all_zip(s,layout)
+    token=uuid4().hex+"-"+layout
+    try:os.replace(path,root/("prepared-"+token+".zip"))
+    except Exception:path.unlink(missing_ok=True);raise
+    return {"token":token}
+
+def take_prepared(s,token):
+    if not re.fullmatch(r"[a-f0-9]{32}-(single|separate)",token):raise HTTPException(404,"ZIP not available")
+    root=safe_dir(s.root/"output-zips");path=root/("prepared-"+token+".zip")
+    if path.resolve()!=path or not path.is_file() or path.stat().st_nlink!=1:
+        raise HTTPException(404,"ZIP not available")
+    # Atomic one-time claim prevents duplicate downloads of a prepared archive.
+    claimed=root/("transfer-"+uuid4().hex+".zip")
+    try:os.rename(path,claimed)
+    except FileNotFoundError:raise HTTPException(404,"ZIP already downloaded") from None
+    return claimed,token.rsplit("-",1)[1]
 
 def delete_all(s,data):
     with s.admission(),s.connect() as c:

@@ -24,8 +24,21 @@
   const numberKeys = ["image_pull_threshold","image_pull_seconds","salad_max_reallocations","salad_reallocate_cooldown","parallel"];
   let csrf = null, saving = false, refreshing = false, acting = false, configured = false;
   let instanceSignature = null, manualRefreshPending = false;
-  let workerGroupStatus = null, startConfigDisabled = true;
-  function updateStart(){setDisabled("gpu-start",acting||startConfigDisabled||workerGroupStatus!=="stopped");}
+  let workerGroupStatus = null, workerObservedAt=null, powerConfig=null;
+  function workerButtons(status,pending,enabled,busy,fresh){
+    if(!enabled||busy||!fresh||pending==="stop"||status==="stopping")return {start:false,stop:false};
+    if(!["stopped","running","deploying","starting"].includes(status))return {start:false,stop:false};
+    if(pending==="start")return {start:false,stop:true};
+    return {start:status==="stopped",stop:["running","deploying","starting"].includes(status)};
+  }
+  function updatePower(){
+    const s=powerConfig?.scheduler||{},age=Date.now()/1000-workerObservedAt;
+    const fresh=workerObservedAt!==null&&age>=-10&&age<90;
+    const state=workerButtons(workerGroupStatus,s.action,powerConfig?.dispatch_enabled===true&&!powerConfig.auto_start,acting||saving,fresh);
+    setDisabled("gpu-start",!state.start);setDisabled("gpu-stop",!state.stop);
+  }
+  function spin(el,label){const old=el.textContent;el.setAttribute("aria-busy","true");el.textContent=label;el.disabled=true;return ()=>{el.removeAttribute("aria-busy");el.textContent=old;};}
+
   function setText(id,value){const el=$(id);if(el.textContent!==value)el.textContent=value;}
   function setDisabled(id,value){const el=$(id);if(el.disabled!==value)el.disabled=value;}
   function clearInstances(){if($("gpu-instances").children.length)$("gpu-instances").replaceChildren();instanceSignature=null;}
@@ -70,21 +83,25 @@
   }
   function controls(cfg){
     const enabled=cfg.dispatch_enabled===true,s=cfg.scheduler||{};
-    for(const action of ["start","stop"]){
-      const disabled=acting||!enabled||(["start","stop"].includes(action)&&cfg.auto_start);
-      if(action==="start"){startConfigDisabled=disabled||s.action==="start";updateStart();}
-      else setDisabled("gpu-"+action,disabled);
-    }
+    powerConfig=cfg;updatePower();
     setText("gpu-capability",(enabled?"Scheduler enabled":"Scheduler gated")+" · Queue: "+(s.paused?"Paused":"Active")+" · "+(s.display_status||"Checking Worker"));
     $("gpu-capability").title=cfg.message;
   }
   for(const action of ["start","stop"]){
     $("gpu-"+action).onclick=async()=>{
-      if(acting||(action==="start"&&$("gpu-start").disabled))return;acting=true;
-      for(const name of ["start","stop"])$("gpu-"+name).disabled=true;
-      try{await api("/actions/"+action,"POST");if(action==="start")startConfigDisabled=true;$("gpu-action-status").textContent="Action accepted.";}
-      catch(e){$("gpu-action-status").textContent=e.message;}
-      finally{acting=false;try{controls(await api("/config"));}catch(e){startConfigDisabled=true;updateStart();$("gpu-action-status").textContent=e.message;}}
+      const trigger=$("gpu-"+action);
+      if(acting||trigger.disabled)return;acting=true;
+      const done=spin(trigger,action==="start"?"Starting…":"Stopping…");updatePower();
+      try{
+        const state=await api("/actions/"+action,"POST");
+        powerConfig={...powerConfig,scheduler:state};
+        $("gpu-action-status").textContent="Action accepted.";
+      }catch(e){$("gpu-action-status").textContent=e.message;}
+      finally{
+        try{controls(await api("/config"));await refreshStatus(false);}
+        catch(e){powerConfig=null;workerGroupStatus=null;$("gpu-action-status").textContent=e.message;}
+        finally{acting=false;done();updatePower();}
+      }
     };
   }
   form.addEventListener("input",rule);
@@ -100,23 +117,24 @@
     for(const k of ["salad_key","worker_key"])data[k]=connection?f[k].value:"";
     for(const k of ["clear_salad_key","clear_worker_key"])data[k]=connection&&f[k].checked;
     data.auto_start=automation?f.auto_start.value==="true":savedConfig.auto_start;
-    saving=true;disableConfig(true);
+    saving=true;disableConfig(true);const done=spin($(connection?"gpu-save-connection":"gpu-save"),"Saving…");updatePower();
     setText(note,"Saving…");
-    try{const cfg=await api("/config","POST",data);workerGroupStatus=null;apply(cfg);setText(note,cfg.dispatch_enabled?"Saved.":"Saved. GPU scheduler not active.");setText("gpu-status","Status not checked for saved configuration.");clearInstances();}
+    try{const cfg=await api("/config","POST",data);workerGroupStatus=null;workerObservedAt=null;apply(cfg);setText(note,cfg.dispatch_enabled?"Saved.":"Saved. GPU scheduler not active.");setText("gpu-status","Status not checked for saved configuration.");clearInstances();}
     catch(error){setText(note,error.message);}
-    finally{disableConfig(false);saving=false;}
+    finally{disableConfig(false);saving=false;done();updatePower();}
   });
   async function refreshStatus(live=false){
     if(saving||!configured||document.hidden)return;
     if(refreshing){if(live)manualRefreshPending=true;return;}
     refreshing=true;
+    const done=live?spin($("gpu-refresh"),"Refreshing…"):null;
     if(live){setDisabled("gpu-refresh",true);setText("gpu-status","Checking SaladCloud…");}
     try{
       const result=await api(live?"/status":"/status/cached");
       if(saving)return;
       const message=(result.observed_at?"Last checked: "+new Date(result.observed_at*1000).toLocaleString()+" | ":"")+"Group: "+result.status+" | replicas: "+(result.replicas??"unknown")+" | autostart: "+(result.autostart_policy??"unknown")+" | "+(result.dedicated_group_compatible?"Dedicated group settings valid":"Blocked: "+(result.group_blocker||"group settings not verified"));
       setText("gpu-status",message);
-      workerGroupStatus=result.status;updateStart();
+      workerGroupStatus=result.status;workerObservedAt=result.observed_at??null;updatePower();
       const rows=result.instances||[],signature=JSON.stringify(rows);
       if(signature!==instanceSignature){
         const fragment=document.createDocumentFragment();
@@ -127,10 +145,10 @@
         if(rows.length||$("gpu-instances").children.length)$("gpu-instances").replaceChildren(fragment);
         instanceSignature=signature;
       }
-    }catch(error){if(!saving){setText("gpu-status","Status unavailable: "+error.message);workerGroupStatus=null;updateStart();clearInstances();}}
+    }catch(error){if(!saving){setText("gpu-status","Status unavailable: "+error.message);workerGroupStatus=null;workerObservedAt=null;updatePower();clearInstances();}}
     finally{
       refreshing=false;
-      if(live)setDisabled("gpu-refresh",!configured);
+      if(live){done();setDisabled("gpu-refresh",!configured);}
       if(manualRefreshPending){manualRefreshPending=false;void refreshStatus(true);}
     }
   }
@@ -201,7 +219,18 @@
     void proxyAction(()=>api("/youtube-proxy/profiles","POST",data));
   });
   api("/youtube-proxy").then(state=>{applyProxy(state);proxyFields.disabled=false;}).catch(error=>setText("proxy-status",error.message));
-  const timer=setInterval(async()=>{if(!document.hidden&&!saving){try{controls(await api("/config"));}catch(e){startConfigDisabled=true;for(const a of ["start","stop"])$("gpu-"+a).disabled=true;}}},10000);
+  const reportForm=$("report-hours").form;
+  reportForm.addEventListener("submit",async event=>{
+    event.preventDefault();const trigger=reportForm.querySelector("button[type=submit]");if(trigger.disabled)return;
+    const done=spin(trigger,"Downloading…");
+    try{
+      const response=await fetch(reportForm.action+"?"+new URLSearchParams(new FormData(reportForm)),{credentials:"same-origin"});
+      if(!response.ok)throw Error("Report download failed");
+      const url=URL.createObjectURL(await response.blob()),a=document.createElement("a");
+      a.href=url;a.download="gpu-performance-report.txt";document.body.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),60000);
+    }catch(e){setText("gpu-action-status",e.message);}finally{done();trigger.disabled=false;}
+  });
+  const timer=setInterval(async()=>{if(!document.hidden&&!saving&&!acting){try{const cfg=await api("/config");if(!acting&&!saving)controls(cfg);}catch(e){powerConfig=null;updatePower();}}},10000);
   const statusTimer=setInterval(()=>refreshStatus(false),10000);
   window.addEventListener("pagehide",()=>{clearInterval(timer);clearInterval(statusTimer);},{once:true});
 })();

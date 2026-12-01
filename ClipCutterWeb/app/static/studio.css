@@ -171,3 +171,8 @@
 #studio .studio-bulk-heading{margin-bottom:8px}
 #studio #output-bulk-dialog .studio-check{margin:10px 0}
 #studio #output-bulk-layout[hidden]{display:none!important}
+
+@keyframes studio-spin{to{transform:rotate(360deg)}}
+#studio [aria-busy=true]::before{content:"";display:inline-block;width:12px;height:12px;box-sizing:border-box;border:2px solid currentColor;border-right-color:transparent;border-radius:50%;margin-right:6px;vertical-align:-2px;animation:studio-spin .7s linear infinite}
+#studio [aria-busy=true]{cursor:progress;pointer-events:none}
+@media(prefers-reduced-motion:reduce){#studio [aria-busy=true]::before{animation-duration:2s}}

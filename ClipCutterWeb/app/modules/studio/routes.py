@@ -179,6 +179,16 @@ def bulk_zip(layout:Literal["single","separate"]="single",s:Store=Depends(store)
         headers={"Cache-Control":"private, no-store","X-Content-Type-Options":"nosniff"},
         background=BackgroundTask(path.unlink,missing_ok=True))
 
+@router.post("/outputs/bulk/prepare",dependencies=[Depends(require_csrf)])
+def prepare_bulk_zip(data:bulk.PrepareZip,s:Store=Depends(store)):return bulk.prepare_zip(s,data.layout)
+
+@router.get("/outputs/bulk/zip/{token}")
+def download_prepared_zip(token:str,s:Store=Depends(store)):
+    path,layout=bulk.take_prepared(s,token)
+    return FileResponse(path,media_type="application/zip",filename="all-clips-"+layout+".zip",
+        headers={"Cache-Control":"private, no-store","X-Content-Type-Options":"nosniff"},
+        background=BackgroundTask(path.unlink,missing_ok=True))
+
 @router.post("/outputs/bulk/delete",dependencies=[Depends(require_csrf)])
 def bulk_delete(data:bulk.DeleteAll,s:Store=Depends(store)):return bulk.delete_all(s,data)
 
