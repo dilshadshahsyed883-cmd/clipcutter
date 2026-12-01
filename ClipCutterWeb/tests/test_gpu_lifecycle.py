@@ -7,7 +7,7 @@ from unittest.mock import patch
 from app.modules.studio.contracts import JobRequest
 from app.modules.studio.store import Store
 from app.modules.studio.gpu import GPUSettings
-from app.modules.studio.lifecycle import Lifecycle,SaladAPI,LifecycleError
+from app.modules.studio.lifecycle import Lifecycle,SaladAPI,LifecycleError,MutationRejected,START_CONFIRMATION_SECONDS
 
 def stamp(t):return datetime.fromtimestamp(t,timezone.utc).isoformat()
 IMAGE="ghcr.io/dilshadshahsyed883-cmd/clipcutter-gpu-private-test@sha256:"+"1"*64
@@ -150,6 +150,62 @@ class Tests(unittest.TestCase):
         self.life=Lifecycle(self.store,self.cfg,self.api,self.worker,lambda:self.now)
         self.assertEqual(self.tick(),"start_pending_confirmation")
         self.assertEqual(len(self.api.posts),1)
+    def test_manual_stop_reconciles_stale_start_after_restart(self):
+        self.cfg.auto_start=False
+        self.job()
+        self.assertEqual(self.tick(manual="start"),"start_pending_confirmation")
+        self.api.state="deploying"
+        self.assertEqual(self.tick(manual="start"),"slow_download_no_reallocation")
+        self.api.state="stopped"
+        self.life=Lifecycle(self.store,self.cfg,self.api,self.worker,lambda:self.now)
+        self.assertEqual(self.tick(paused=True,manual="stop"),"stopped")
+        record=self.life.snapshot()
+        self.assertNotIn("start_intent",record)
+        self.assertNotIn("start_requested_at",record)
+        self.assertEqual(self.api.posts,[("start",None)])
+        self.assertEqual(self.tick(manual="start"),"start_pending_confirmation")
+        self.assertEqual(self.api.posts,[("start",None),("start",None)])
+
+    def test_pending_change_prevents_stop_reconciliation(self):
+        self.cfg.auto_start=False
+        self.assertEqual(self.tick(manual="start"),"start_pending_confirmation")
+        with patch.object(self.api,"group",return_value={**self.api.group(),"pending_change":True}):
+            self.assertEqual(self.tick(paused=True,manual="stop"),"group_change_pending")
+        self.assertTrue(self.life.snapshot()["start_intent"])
+        self.assertEqual(self.tick(paused=True,manual="stop"),"stopped")
+
+    def test_start_timeout_requires_explicit_safe_retry(self):
+        self.cfg.auto_start=False
+        self.job()
+        self.api.fail=True
+        self.assertEqual(self.tick(manual="start"),"start_pending_confirmation")
+        self.assertEqual(self.life.snapshot()["mutation_error"]["kind"],"LifecycleError")
+        self.assertEqual(self.tick(force=True,manual="start"),"start_pending_confirmation")
+        self.life=Lifecycle(self.store,self.cfg,self.api,self.worker,lambda:self.now)
+        self.assertEqual(self.tick(START_CONFIRMATION_SECONDS,manual="start"),"start_confirmation_timed_out")
+        self.assertEqual(self.tick(60,manual="start"),"start_confirmation_timed_out")
+        self.assertEqual(self.tick(force=True,paused=True,manual="start"),"start_confirmation_timed_out")
+        with patch.object(self.api,"group",return_value={**self.api.group(),"pending_change":True}):
+            self.assertEqual(self.tick(force=True,manual="start"),"group_change_pending")
+        self.assertEqual(self.api.posts,[("start",None)])
+        jid=self.job("b"*32,ready=False)
+        self.assertEqual(self.tick(force=True,manual="start"),"start_confirmation_timed_out")
+        self.store.transition(jid,"awaiting_input","staging","intake")
+        self.store.transition(jid,"staging","ready","verified")
+        self.api.fail=False
+        self.assertEqual(self.tick(force=True,manual="start"),"start_pending_confirmation")
+        self.assertEqual(self.api.posts,[("start",None),("start",None)])
+        self.assertNotIn("mutation_error",self.life.snapshot())
+        self.assertEqual(self.tick(force=True,manual="start"),"start_pending_confirmation")
+        self.assertEqual(len(self.api.posts),2)
+
+    def test_mutation_http_status_is_journaled(self):
+        self.job()
+        with patch.object(self.api,"mutate",side_effect=MutationRejected(429)):
+            self.assertEqual(self.tick(),"start_pending_confirmation")
+        self.assertEqual(self.life.snapshot()["mutation_error"],
+                         {"action":"start","kind":"MutationRejected","http_status":429})
+
     def test_cpu_only_intake_still_blocks_gpu_cold_start(self):
         self.job()
         req=JobRequest.model_validate({"request_id":"c"*32,

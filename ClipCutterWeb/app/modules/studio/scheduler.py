@@ -68,8 +68,9 @@ class Control:
                 if pending=="stop":raise LifecycleError("Stop confirmation pending")
                 c.execute("UPDATE scheduler_control SET paused=0 WHERE id=1")
             elif action=="retry":
-                # Never clear ambiguous mutation/attempt journals. Retry means poll,
-                # not authorize duplicate POST or discard data.
+                # Retry requests a fresh observation. Lifecycle may authorize a new
+                # Start only after timeout and confirmed stopped/no pending change;
+                # never discard job attempts or bypass the admission gates.
                 c.execute("UPDATE scheduler_control SET status='recheck_requested' WHERE id=1")
             else:raise LifecycleError("Unknown scheduler command")
         return self.snapshot()

@@ -18,6 +18,13 @@ from .performance import record_startup
 
 class LifecycleError(RuntimeError):pass
 
+START_CONFIRMATION_SECONDS=300
+
+class MutationRejected(LifecycleError):
+    def __init__(self,status_code):
+        self.status_code=status_code
+        super().__init__(f"Salad mutation HTTP {status_code}; reconcile before retry")
+
 class SaladAPI:
     def __init__(self,cfg,key,*,transport=None):
         self.path=group_path(cfg)
@@ -36,7 +43,7 @@ class SaladAPI:
         if action not in ("start","stop","reallocate"):raise LifecycleError("Invalid action")
         suffix="/instances/"+str(UUID(i))+"/reallocate" if action=="reallocate" else "/"+action
         res=self.client.post(SALAD_API+self.path+suffix,headers={"Salad-Api-Key":self.key,"Cache-Control":"no-cache"})
-        if res.status_code not in (200,202,204):raise LifecycleError("Mutation unconfirmed; reconcile before retry")
+        if res.status_code not in (200,202,204):raise MutationRejected(res.status_code)
 
 def timestamp(s,now):
     d=datetime.fromisoformat(s.replace("Z","+00:00"))
@@ -90,10 +97,13 @@ class Lifecycle:
             "busy":unresolved or any(s in ("processing","delivering") for s in states),
             "empty":not eligible and all(s in ("completed","failed","cancelled","deleted","review","batch_expanded","ready") for s in states) and not unresolved}
     def _post(self,r,action,i=None):
+        r.pop("mutation_error",None)
         self._save(r,action+"_requested")
         try:self.api.mutate(action,i)
-        except (httpx.HTTPError,LifecycleError,ValueError):
-            return self._save(r,action+"_pending_confirmation")
+        except (httpx.HTTPError,LifecycleError,ValueError) as exc:
+            # Persist safe diagnostics without response bodies, URLs or credentials.
+            r["mutation_error"]={"action":action,"kind":type(exc).__name__}
+            if isinstance(exc,MutationRejected):r["mutation_error"]["http_status"]=exc.status_code
         return self._save(r,action+"_pending_confirmation")
     def tick(self,*,paused=False,manual=None,force=False):
         if manual not in (None,"start","stop"):raise LifecycleError("Invalid manual action")
@@ -137,11 +147,27 @@ class Lifecycle:
             if reason:return done(reason)
             if group.get("pending_change"):return done("group_change_pending")
             if state=="stopped":
-                if r.get("stop_intent"):
-                    r.pop("stop_intent",None);r.pop("start_intent",None);r.pop("start_requested_at",None)
+                # A fresh, valid stopped group with no pending change satisfies
+                # a manual Stop even if an earlier Start never reached ready.
+                if r.get("stop_intent") or manual=="stop":
+                    for key in ("stop_intent","start_intent","start_requested_at","mutation_error"):
+                        r.pop(key,None)
+                    r.update(accepted=False,progress=None)
                     return done("stopped")
-                if r.get("start_intent"):return done("start_pending_confirmation")
-                if manual=="stop":return done("stopped")
+                if r.get("start_intent"):
+                    requested=r.get("start_requested_at")
+                    # Older/incomplete journals receive a full observation window.
+                    if type(requested) not in (int,float) or not 0<requested<=now:
+                        r["start_requested_at"]=requested=now
+                    if now-requested<START_CONFIRMATION_SECONDS:
+                        return done("start_pending_confirmation")
+                    # Never repeat an ambiguous POST on a timer or service restart.
+                    # Explicit Retry + fresh stopped/no pending change + ordinary
+                    # admission gates are required before authorizing a new Start.
+                    if not (force and not paused and not work["intake"] and not work["busy"] and
+                            (manual=="start" or (self.cfg.auto_start and work["eligible"]))):
+                        return done("start_confirmation_timed_out")
+                    r.pop("start_intent",None);r.pop("start_requested_at",None)
                 if paused or work["intake"] or work["busy"]:return done("waiting_for_drive_or_reconciliation")
                 if manual!="start" and not self.cfg.auto_start:return done("manual_mode")
                 if not work["eligible"] and manual!="start":return done("idle_stopped")
@@ -169,6 +195,7 @@ class Lifecycle:
                 caps=self.worker.capabilities() # authenticated worker source identity + protocol + health
                 record_startup(self.store,caps,now,r.get("start_requested_at") if r.get("start_intent") else None)
                 r.pop("start_requested_at",None)
+                r.pop("mutation_error",None)
                 r.update(start_intent=False,attempts=0,accepted=True,progress=100,
                          pipeline_version=caps.get("pipeline_version"),concurrency=caps.get("concurrency",1),
                          worker_counts={k:caps.get(k) for k in ("active_renders","staging","undelivered")})
