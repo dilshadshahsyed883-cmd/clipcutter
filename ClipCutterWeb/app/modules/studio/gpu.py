@@ -104,6 +104,73 @@ def group_path(cfg):
     names = (cfg.salad_organization, cfg.salad_project, cfg.salad_container_group)
     return "/organizations/{}/projects/{}/containers/{}".format(*names) if all(names) else None
 
+def worker_display_status(control,record,view,cfg,now):
+    """Human-readable presentation only; never use this for scheduler decisions."""
+    raw=control.get("status") or "offline"
+    kind=raw.split(":",1)[0]
+    stage=view.get("status")
+    if not control.get("online"):
+        return "Scheduler offline"
+    labels={
+        "start_pending_confirmation":"Starting Worker – Waiting for confirmation",
+        "start_requested":"Starting Worker",
+        "stop_pending_confirmation":"Stopping – Waiting for confirmation",
+        "stop_requested":"Stopping Worker",
+        "waiting_for_instance":"Deploying",
+        "waiting_for_group":"Waiting for worker group",
+        "waiting_for_drive_or_reconciliation":"Waiting for input or recovery",
+        "group_change_pending":"Waiting for group change",
+        "waiting_for_allocating":"Deploying – Allocating instance",
+        "waiting_for_stopping":"Stopping",
+        "health_check_passed":"Deploying – Initializing",
+        "worker_busy":"Worker Ready – Processing jobs",
+        "ready":"Worker Ready – Waiting for jobs",
+        "ready_dispatch_blocked":"Queue Paused",
+        "draining":"Finishing active jobs",
+        "idle_countdown":"Auto Stop Countdown",
+        "pipeline_active":"Running",
+        "dispatch_active":"Running",
+        "idle_stopped":"Stopped",
+        "stopped":"Stopped",
+        "manual_mode":"Manual mode – Waiting for worker",
+        "recheck_requested":"Checking Worker",
+        "queue_paused":"Queue Paused",
+        "start_confirmation_timed_out":"Worker start confirmation timed out – Retry required",
+        "worker_capacity_mismatch":"Worker capacity does not match configured parallel jobs",
+        "worker_unknown_remote_work":"Unrecognized worker jobs – Dispatch blocked",
+        "requires_one_replica":"Salad group must have one replica",
+        "disable_salad_autostart":"Disable Salad autostart",
+        "scheduled_scaling_active_or_unverified":"Scheduled scaling active or unverified",
+        "untrusted_gpu_image":"Unapproved GPU image",
+        "group_changed_reconcile":"Salad group changed – Reconciliation required",
+        "journal_capacity_reconcile":"Recovery journal full – Operator action required",
+        "select_manual_mode":"Select Manual mode",
+        "reallocation_disabled":"Slow download – Reallocation disabled",
+    }
+    transient={"worker_reconcile_required","scheduler_error_reconcile","api_or_worker_unavailable",
+               "stale_instance_response","instance_uncertain","download_timestamp_unavailable",
+               "download_progress_unavailable","instance_changed_rechecking"}
+    age=max(0,now-(control.get("status_since") or now))
+    if kind in transient:
+        if age>=60:
+            reason=raw.partition(":")[2].strip()
+            return "Worker unavailable – "+(reason or kind.replace("_"," "))
+        if stage=="deploying":
+            return "Deploying"
+        return "Reconnecting – Worker temporarily unavailable"
+    if kind in ("retry_cycle_cooldown","reallocation_cooldown"):
+        deadline=record.get("retry_after" if kind=="retry_cycle_cooldown" else "cooldown_until")
+        remaining=max(0,math.ceil(deadline-now)) if type(deadline) in (int,float) and math.isfinite(deadline) else None
+        return "Cooldown"+(f" – {remaining} seconds remaining" if remaining is not None else " – Waiting to retry")
+    if kind in ("reallocate_pending_confirmation","reallocate_requested","waiting_for_reallocation"):
+        attempts=record.get("attempts")
+        return "Reallocating"+(f" – Attempt {attempts}/{cfg.salad_max_reallocations}" if type(attempts) is int else "")
+    if kind in ("checking_download","downloading_healthy","slow_download_no_reallocation"):
+        progress=record.get("progress")
+        return "Deploying – Downloading"+(f" {progress:g}%" if type(progress) in (int,float) and math.isfinite(progress) else "")
+    return labels.get(kind,raw.replace("_"," "))
+
+
 class GPUStore:
     def __init__(self, store):
         self.store = store
@@ -124,6 +191,16 @@ class GPUStore:
         from .scheduler import Control, authorized
         control=Control(self.store).snapshot()
         enabled=authorized(self.store,cfg) and control["online"]
+        path=group_path(cfg)
+        record={}
+        with self.store.connect() as con:
+            if con.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='gpu_lifecycle'").fetchone():
+                row=con.execute("SELECT record FROM gpu_lifecycle WHERE id=1").fetchone()
+                if row:
+                    candidate=json.loads(row["record"])
+                    if candidate.get("group")==path:record=candidate
+        view=cached_status(self.store,path) if path else {}
+        control["display_status"]=worker_display_status(control,record,view,cfg,time.time())
         return {**cfg.model_dump(), "salad_key_configured": bool(key),
                 "worker_key_configured": bool(worker), "group_configured": bool(group_path(cfg)),
                 "idle_seconds": IDLE_SECONDS, "retry_cycle_seconds": RETRY_CYCLE_SECONDS,
