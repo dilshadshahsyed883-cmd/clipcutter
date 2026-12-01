@@ -317,17 +317,29 @@ class Dispatcher:
                 with self.store.connect() as c:
                     if not allow_during_intake and self._pending(c):return "intake_pending"
                 root=safe_dir(self.store.root/"inputs"/jid);mapping=json.loads(row["mapping"])
+                # The dedicated scheduler upload lane can stream a bounded burst
+                # without returning to lifecycle polling after every acknowledged chunk.
+                # Direct/manual callers retain the original one-chunk tick contract.
+                remaining=8 if may_start else 1
+                transferred=False
                 for name,item in m["files"].items():
                     offset=offsets[name]
-                    if offset<item["size"]:
+                    while offset<item["size"]:
+                        if may_start and not may_start():return "paused"
+                        if self.command(jid)=="cancel":return "cancel_pending"
                         path=root/mapping[name]
                         if path.resolve()!=path or not path.is_file() or path.stat().st_size!=item["size"]:raise DispatchError("Staged input changed")
                         with path.open("rb") as f:f.seek(offset);chunk=f.read(min(CHUNK,item["size"]-offset))
                         if not chunk:raise DispatchError("Staged input truncated")
                         result=self.client.put(a,name,offset,chunk)
                         if type(result.get("offset")) is not int or result["offset"]!=offset+len(chunk):raise DispatchError("Unexpected upload acknowledgement")
-                        self.store.gpu_upload_progress(jid,acknowledged+len(chunk),total)
-                        return "staging"
+                        offset+=len(chunk)
+                        acknowledged+=len(chunk)
+                        self.store.gpu_upload_progress(jid,acknowledged,total)
+                        transferred=True
+                        remaining-=1
+                        if remaining==0:return "staging"
+                if transferred:return "staging"
                 active=caps.get("active_renders")
                 if type(active) is not int or not 0<=active<min(render_limit,caps.get("concurrency",1)):
                     return "preloaded"
