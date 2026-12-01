@@ -199,11 +199,18 @@ class Store:
         with self.admission(),self.connect() as c:
             c.execute("BEGIN IMMEDIATE")
             if not c.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='gpu_attempts'").fetchone():return
-            rows=c.execute("""SELECT r.id,a.attempt_id,a.phase FROM requests r
+            rows=c.execute("""SELECT r.id,r.state,r.progress,r.message,a.attempt_id,a.phase FROM requests r
                 JOIN gpu_commands g ON g.job_id=r.id AND g.action='cancel'
                 LEFT JOIN gpu_attempts a ON a.job_id=r.id
-                WHERE r.owner=? AND r.state='ready' AND (a.phase IS NULL OR a.phase IN ('new','vps_new'))""",(self.owner,)).fetchall()
-            for row in rows:self._cancel_before_dispatch(c,row["id"],row if row["attempt_id"] else None)
+                WHERE r.owner=? AND r.state='ready' AND (a.phase IS NULL OR a.phase IN ('new','vps_new','create_intent','staging'))""",(self.owner,)).fetchall()
+            for row in rows:
+                phase=row["phase"]
+                if phase in (None,"new","vps_new"):
+                    self._cancel_before_dispatch(c,row["id"],row if row["attempt_id"] else None)
+                elif self.gpu_cancel_allowed(row,phase):
+                    # A legacy cancel intent must not wait for worker availability.
+                    # Preserve the attempt and command for authenticated remote cleanup.
+                    c.execute("UPDATE requests SET state='cancelled',message='Cancelled; verified inputs retained',updated_at=? WHERE id=? AND owner=?",(int(time.time()),row["id"],self.owner))
 
     def gpu_command(self,jid,action):
         """Durable owner intent; HTTP never directly calls the GPU."""

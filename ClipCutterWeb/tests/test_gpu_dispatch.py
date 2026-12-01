@@ -236,6 +236,20 @@ class DispatchTests(unittest.TestCase):
             self.assertIsNone(self.dispatch.command(self.jid))
         self.assertEqual(self.client.creates,0)
 
+    def test_legacy_pending_create_intent_cancels_while_offline(self):
+        self.client.fail_create=True
+        with self.assertRaises(DispatchError):self.dispatch.tick(self.jid)
+        self.assertEqual(self.dispatch._row(self.jid)["phase"],"create_intent")
+        with self.store.connect() as c:
+            c.execute("INSERT INTO gpu_commands VALUES (?,?)",(self.jid,"cancel"))
+        with patch.object(self.client,"capabilities",side_effect=DispatchError("offline")):
+            self.store.finalize_queued_cancellations()
+        self.assertEqual(self.store.get(self.jid)["state"],"cancelled")
+        self.assertEqual(self.dispatch._row(self.jid)["phase"],"create_intent")
+        self.assertEqual(self.dispatch.command(self.jid),"cancel")
+        self.assertEqual(self.client.starts,0)
+        self.assertTrue((self.store.root/"inputs"/self.jid/"source-0001.mp4").is_file())
+
     def test_cancel_after_full_upload_or_scan_is_rejected(self):
         from fastapi import HTTPException
         self.dispatch.tick(self.jid)
