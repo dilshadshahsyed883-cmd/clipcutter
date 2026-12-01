@@ -184,7 +184,8 @@ class Tests(unittest.TestCase):
         self.life=Lifecycle(self.store,self.cfg,self.api,self.worker,lambda:self.now)
         self.assertEqual(self.tick(START_CONFIRMATION_SECONDS,manual="start"),"start_confirmation_timed_out")
         self.assertEqual(self.tick(60,manual="start"),"start_confirmation_timed_out")
-        self.assertEqual(self.tick(force=True,paused=True,manual="start"),"start_confirmation_timed_out")
+        # Queue pause must block automatic starts, not a manual worker Start.
+        self.assertEqual(self.tick(force=True,paused=True),"start_confirmation_timed_out")
         with patch.object(self.api,"group",return_value={**self.api.group(),"pending_change":True}):
             self.assertEqual(self.tick(force=True,manual="start"),"group_change_pending")
         self.assertEqual(self.api.posts,[("start",None)])
@@ -198,6 +199,57 @@ class Tests(unittest.TestCase):
         self.assertNotIn("mutation_error",self.life.snapshot())
         self.assertEqual(self.tick(force=True,manual="start"),"start_pending_confirmation")
         self.assertEqual(len(self.api.posts),2)
+
+    def test_manual_start_keeps_production_pause_independent(self):
+        self.cfg.auto_start=False
+        self.job()
+        self.assertEqual(self.tick(paused=True,manual="start"),"start_pending_confirmation")
+        self.api.state="running";self.api.item.update(state="running",ready=True)
+        self.assertEqual(self.tick(paused=True,manual="start"),"ready_dispatch_blocked")
+        self.assertEqual(self.api.posts,[("start",None)])
+
+    def test_cold_start_recovers_pre_submit_upload_but_not_submitted_attempt(self):
+        from app.modules.studio.dispatch import Dispatcher
+        from test_gpu_dispatch import Fake
+        jid=self.job()
+        Dispatcher(self.store,Fake())
+        with self.store.connect() as c:
+            c.execute("INSERT INTO gpu_attempts VALUES (?,?,?,?,?,?,?,NULL,NULL)",
+                      (jid,"a"*32,"{}","{}","create_intent","b"*40,"https://example.salad.cloud"))
+            c.execute("UPDATE gpu_attempts SET phase='start_intent' WHERE job_id=?",(jid,))
+        self.assertEqual(self.tick(),"waiting_for_drive_or_reconciliation")
+        self.assertEqual(self.api.posts,[])
+        with self.store.connect() as c:c.execute("UPDATE gpu_attempts SET phase='create_intent' WHERE job_id=?",(jid,))
+        self.assertEqual(self.tick(),"start_pending_confirmation")
+        self.assertEqual(self.api.posts,[("start",None)])
+
+    def test_ready_missing_timestamp_and_creating_progress(self):
+        self.job();self.api.state="deploying"
+        self.api.item.update(state="creating",ready=False)
+        self.api.item.pop("update_time")
+        self.assertEqual(self.tick(),"health_check_passed")
+        self.assertEqual(self.life.snapshot()["progress"],100)
+        self.api.item.update(state="downloading",ready=False)
+        self.assertEqual(self.tick(),"download_timestamp_unavailable")
+        self.assertEqual(self.api.posts,[])
+        self.api.state="running";self.api.item.update(state="RUNNING",ready=True)
+        self.assertEqual(self.tick(),"ready")
+
+    def test_manual_worker_external_start_observed_without_start_post(self):
+        self.cfg.auto_start=False
+        self.job()
+        self.assertEqual(self.tick(),"manual_mode")
+        self.api.state="running";self.api.item.update(state="running",ready=True)
+        self.assertEqual(self.tick(20),"ready")
+        self.assertEqual(self.api.posts,[])
+
+    def test_stop_rechecks_group_before_mutating(self):
+        self.cfg.auto_start=False
+        self.api.state="running";self.api.item.update(state="running",ready=True)
+        group=self.api.group()
+        with patch.object(self.api,"group",side_effect=[group,{**group,"pending_change":True}]):
+            self.assertEqual(self.tick(paused=True,manual="stop"),"group_change_pending")
+        self.assertEqual(self.api.posts,[])
 
     def test_mutation_http_status_is_journaled(self):
         self.job()
