@@ -36,9 +36,12 @@ class Control:
               id INTEGER PRIMARY KEY CHECK(id=1), paused INTEGER NOT NULL, action TEXT,
               status TEXT NOT NULL, heartbeat REAL NOT NULL)""")
             c.execute("INSERT OR IGNORE INTO scheduler_control VALUES (1,0,NULL,'offline',0)")
+            c.execute("CREATE TABLE IF NOT EXISTS scheduler_status_age (id INTEGER PRIMARY KEY CHECK(id=1), kind TEXT NOT NULL, since REAL NOT NULL)")
     def snapshot(self):
         with self.store.connect() as c:
             row=dict(c.execute("SELECT paused,action,status,heartbeat FROM scheduler_control WHERE id=1").fetchone())
+            age=c.execute("SELECT kind,since FROM scheduler_status_age WHERE id=1").fetchone()
+            row["status_since"]=age["since"] if age and age["kind"]==row["status"].split(":",1)[0] else row["heartbeat"]
         row["paused"]=bool(row["paused"])
         row["online"]=0<=time.time()-row["heartbeat"]<90
         return row
@@ -78,7 +81,9 @@ class Control:
         return self.snapshot()
     def mark(self,status,clear=None):
         with self.store.connect() as c:
-            c.execute("UPDATE scheduler_control SET status=?,heartbeat=? WHERE id=1",(status,time.time()))
+            now=time.time()
+            c.execute("UPDATE scheduler_control SET status=?,heartbeat=? WHERE id=1",(status,now))
+            c.execute("""INSERT INTO scheduler_status_age VALUES(1,?,?) ON CONFLICT(id) DO UPDATE SET kind=excluded.kind,since=excluded.since WHERE scheduler_status_age.kind!=excluded.kind""",(status.split(":",1)[0],now))
             if clear:c.execute("UPDATE scheduler_control SET action=NULL WHERE id=1 AND action=?",(clear,))
 
 class Scheduler:
