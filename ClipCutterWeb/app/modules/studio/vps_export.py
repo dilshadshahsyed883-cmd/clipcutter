@@ -51,11 +51,63 @@ def run_command(args,cancel):
                 try:p.wait(timeout=5)
                 except subprocess.TimeoutExpired:p.kill();p.wait()
 
-def keyframes(source):
-    raw=subprocess.run(["ffprobe","-v","error","-select_streams","v:0","-skip_frame","nokey",
-        "-show_frames","-show_entries","frame=best_effort_timestamp_time","-of","json",str(source)],
-        capture_output=True,text=True,check=True,timeout=120)
-    return sorted(round(float(x["best_effort_timestamp_time"])*1000) for x in json.loads(raw.stdout).get("frames",[]) if "best_effort_timestamp_time" in x)
+def keyframe_probe(args,timeout,cancel):
+    """Bounded, cancellable probe; drain both pipes without blocking cancellation."""
+    if cancel():raise InterruptedError("VPS extraction cancelled")
+    deadline=time.monotonic()+timeout
+    with subprocess.Popen(args,stdout=subprocess.PIPE,stderr=subprocess.PIPE,text=True,
+                          start_new_session=True) as p:
+        try:
+            while True:
+                if cancel():raise InterruptedError("VPS extraction cancelled")
+                remaining=deadline-time.monotonic()
+                if remaining<=0:raise subprocess.TimeoutExpired(args,timeout)
+                try:stdout,stderr=p.communicate(timeout=min(1,remaining))
+                except subprocess.TimeoutExpired:continue
+                if cancel():raise InterruptedError("VPS extraction cancelled")
+                if p.returncode:raise subprocess.CalledProcessError(p.returncode,args,stdout,stderr)
+                return stdout
+        finally:
+            if p.poll() is None:
+                p.kill()
+                p.communicate()
+
+def packet_keyframes(raw):
+    keys=set()
+    for line in raw.splitlines():
+        fields=dict(field.split("=",1) for field in line.split("|") if "=" in field)
+        flags=fields.get("flags","")
+        if "K" not in flags or "D" in flags or "C" in flags:continue
+        try:keys.add(round(float(fields["pts_time"])*1000))
+        except (KeyError,ValueError,OverflowError):continue
+    return sorted(keys)
+
+def keyframes(source,duration,cancel):
+    # Stream-copy boundaries are container random-access packet PTS values.
+    # Reading packets avoids decoding the entire video just to find keyframes.
+    size=source.stat().st_size
+    timeout=min(1800,max(120,60+duration//2000,60+size//(8*1024*1024)))
+    base=["ffprobe","-v","error","-select_streams","v:0"]
+    try:
+        raw=keyframe_probe(base+["-show_packets","-show_entries","packet=pts_time,flags",
+                                "-of","compact=p=0:nk=0",str(source)],timeout,cancel)
+        keys=packet_keyframes(raw)
+        if keys:return keys
+    except (subprocess.SubprocessError,ValueError):
+        pass
+    # Some demuxers do not expose usable keyframe packet flags. Retain the
+    # original decoded-frame method as a bounded compatibility fallback.
+    try:
+        raw=keyframe_probe(base+["-skip_frame","nokey","-show_frames",
+                                "-show_entries","frame=best_effort_timestamp_time",
+                                "-of","json",str(source)],min(3600,max(600,timeout*2)),cancel)
+        keys=sorted({round(float(x["best_effort_timestamp_time"])*1000)
+                     for x in json.loads(raw).get("frames",[])
+                     if x.get("best_effort_timestamp_time") not in (None,"N/A")})
+        if not keys:raise ValueError("No usable video keyframes")
+        return keys
+    except (subprocess.SubprocessError,ValueError,KeyError,OverflowError) as exc:
+        raise ValueError("VPS keyframe scan failed; retry VPS or use Accurate mode") from exc
 
 def smart_copy_eligible(video,keys,start,end,duration):
     """Copy only independently keyframe-aligned clips; never widen a smart cut."""
@@ -83,7 +135,7 @@ def encode(source,settings,ranges,out,cancel,progress):
     smart=settings["cut_mode"]=="smart" and not limit and quality==100 and not settings["stitched"]
     keys=[]
     if fast or smart:
-        try:keys=keyframes(source)
+        try:keys=keyframes(source,duration,cancel)
         except (subprocess.SubprocessError,ValueError,KeyError):
             if fast:raise
             # Unknown keyframes: preserve accuracy rather than guessing boundaries.

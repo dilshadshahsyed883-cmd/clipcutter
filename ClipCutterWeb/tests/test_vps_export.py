@@ -5,7 +5,7 @@ import tempfile
 import unittest
 from pathlib import Path
 from app.modules.studio.contracts import Extractor
-from app.modules.studio.vps_export import partitions,encode,local_job,smart_copy_eligible,probe
+from app.modules.studio.vps_export import partitions,encode,local_job,smart_copy_eligible,probe,keyframes,packet_keyframes
 from unittest.mock import patch
 
 class VpsExportTests(unittest.TestCase):
@@ -27,6 +27,29 @@ class VpsExportTests(unittest.TestCase):
         self.assertFalse(smart_copy_eligible(video,[0,1000,2000],1000,2400,3000))
         self.assertFalse(smart_copy_eligible({"codec_name":"vp9"},[0,1000],0,1000,3000))
         self.assertFalse(smart_copy_eligible({"codec_name":"h264","start_time":"0.2"},[0,1000],0,1000,3000))
+
+    def test_packet_keyframes_use_pts_and_ignore_non_keys(self):
+        raw="pts_time=2.000|flags=K__\npts_time=1.000|flags=K__\npts_time=1.500|flags=___\npts_time=N/A|flags=K__\npts_time=3.000|flags=KD_\npts_time=2.000|flags=K__"
+        self.assertEqual(packet_keyframes(raw),[1000,2000])
+
+    def test_packet_probe_avoids_decoding_and_falls_back(self):
+        with tempfile.TemporaryDirectory() as root:
+            source=Path(root)/"source.mp4";source.touch()
+            with patch("app.modules.studio.vps_export.keyframe_probe",return_value="pts_time=0.000|flags=K__") as scan:
+                self.assertEqual(keyframes(source,3600000,lambda:False),[0])
+                self.assertIn("-show_packets",scan.call_args.args[0])
+                self.assertNotIn("-show_frames",scan.call_args.args[0])
+                self.assertGreater(scan.call_args.args[1],120)
+            with patch("app.modules.studio.vps_export.keyframe_probe",side_effect=[
+                subprocess.TimeoutExpired("ffprobe",120),'{"frames":[{"best_effort_timestamp_time":"0.0"}]}']) as scan:
+                self.assertEqual(keyframes(source,1000,lambda:False),[0])
+                self.assertIn("-show_frames",scan.call_args.args[0])
+                self.assertGreaterEqual(scan.call_args.args[1],600)
+            with patch("app.modules.studio.vps_export.keyframe_probe",side_effect=InterruptedError("cancel")) as scan:
+                with self.assertRaises(InterruptedError):keyframes(source,1000,lambda:True)
+                self.assertEqual(scan.call_count,1)
+            with patch("app.modules.studio.vps_export.keyframe_probe",side_effect=["",'{"frames":[]}']):
+                with self.assertRaisesRegex(ValueError,"VPS keyframe scan failed"):keyframes(source,1000,lambda:False)
 
     @unittest.skipUnless(shutil.which("ffmpeg") and shutil.which("ffprobe"),"FFmpeg not installed")
     def test_real_smart_mode_and_audio(self):
