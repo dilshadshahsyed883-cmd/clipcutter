@@ -130,6 +130,7 @@ class Scheduler:
 
     def tick(self):
         self._reap()
+        self.store.finalize_queued_cancellations()
         with self.store.admission():
             controls=self.control.snapshot();paused=controls["paused"];action=controls["action"]
             state=self.lifecycle.tick(paused=paused,manual=action,force=controls["status"]=="recheck_requested")

@@ -115,6 +115,7 @@ class Store:
                 cmd=c.execute("SELECT action FROM gpu_commands WHERE job_id=?",(item["id"],)).fetchone()
                 item["gpu_phase"]=a["phase"] if a else None
                 item["gpu_command"]=cmd["action"] if cmd else None
+                item["gpu_cancel_allowed"]=self.gpu_cancel_allowed(item,a["phase"] if a else None)
             return result
 
     def row(self,c,jid):
@@ -178,6 +179,32 @@ class Store:
             c.execute("UPDATE requests SET state='cancelled',message='Cancelled before input intake',updated_at=? WHERE id=? AND owner=?",(int(time.time()),jid,self.owner))
             return self.public(self.row(c,jid))
 
+    @staticmethod
+    def gpu_cancel_allowed(row,phase):
+        if phase=="vps_processing":return row["state"]=="processing"
+        if row["state"]!="ready":return False
+        if phase not in (None,"new","create_intent","staging","vps_new"):return False
+        return not (phase=="staging" and row["progress"]==100 and row["message"].startswith("GPU uploading:"))
+
+    def _cancel_before_dispatch(self,c,jid,attempt):
+        if attempt:
+            phase="vps_cancelled" if attempt["phase"]=="vps_new" else "cancelled_clean"
+            c.execute("INSERT OR IGNORE INTO gpu_attempt_history VALUES (?,?,?,?)",(attempt["attempt_id"],jid,"cancelled",int(time.time())))
+            c.execute("UPDATE gpu_attempts SET phase=? WHERE job_id=? AND attempt_id=?",(phase,jid,attempt["attempt_id"]))
+        c.execute("UPDATE requests SET state='cancelled',message='Cancelled before dispatch; verified inputs retained',updated_at=? WHERE id=? AND owner=?",(int(time.time()),jid,self.owner))
+        c.execute("DELETE FROM gpu_commands WHERE job_id=? AND action='cancel'",(jid,))
+
+    def finalize_queued_cancellations(self):
+        """Resolve old pending local cancellations without worker access."""
+        with self.admission(),self.connect() as c:
+            c.execute("BEGIN IMMEDIATE")
+            if not c.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='gpu_attempts'").fetchone():return
+            rows=c.execute("""SELECT r.id,a.attempt_id,a.phase FROM requests r
+                JOIN gpu_commands g ON g.job_id=r.id AND g.action='cancel'
+                LEFT JOIN gpu_attempts a ON a.job_id=r.id
+                WHERE r.owner=? AND r.state='ready' AND (a.phase IS NULL OR a.phase IN ('new','vps_new'))""",(self.owner,)).fetchall()
+            for row in rows:self._cancel_before_dispatch(c,row["id"],row if row["attempt_id"] else None)
+
     def gpu_command(self,jid,action):
         """Durable owner intent; HTTP never directly calls the GPU."""
         if action not in ("cancel","retry"):raise ValueError("Invalid GPU action")
@@ -185,15 +212,21 @@ class Store:
             c.execute("BEGIN IMMEDIATE")
             row=self.row(c,jid)
             table=c.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='gpu_attempts'").fetchone()
-            attempt=c.execute("SELECT phase FROM gpu_attempts WHERE job_id=?",(jid,)).fetchone() if table else None
-            if action=="cancel" and row["state"]=="ready" and not attempt:
-                c.execute("UPDATE requests SET state='cancelled',message='Cancelled before GPU dispatch; verified inputs retained',updated_at=? WHERE id=? AND owner=?",(int(time.time()),jid,self.owner))
-                return {"accepted":True,"action":action}
+            attempt=c.execute("SELECT attempt_id,phase FROM gpu_attempts WHERE job_id=?",(jid,)).fetchone() if table else None
+            phase=attempt["phase"] if attempt else None
+            if action=="cancel":
+                if row["state"]=="cancelled":return {"accepted":True,"action":action}
+                if not self.gpu_cancel_allowed(row,phase):
+                    raise HTTPException(409,"Cancellation unavailable after GPU upload or scan has started")
+                if phase in (None,"new","vps_new"):
+                    self._cancel_before_dispatch(c,jid,attempt)
+                    return {"accepted":True,"action":action}
+                if phase in ("create_intent","staging"):
+                    # Retire the local job now; retain the remote cleanup intent.
+                    c.execute("UPDATE requests SET state='cancelled',message='Cancelled; verified inputs retained',updated_at=? WHERE id=? AND owner=?",(int(time.time()),jid,self.owner))
             if action=="retry":
                 if row["state"]!="failed" or not attempt or attempt["phase"] not in ("failed","failed_clean","vps_failed"):
                     raise HTTPException(409,"Retry requires a confirmed failed GPU attempt")
-            elif row["state"] not in ("ready","processing") or not attempt or attempt["phase"] not in ("new","create_intent","staging","start_intent","processing","vps_new","vps_processing"):
-                raise HTTPException(409,"No cancellable GPU attempt")
             old=c.execute("SELECT action FROM gpu_commands WHERE job_id=?",(jid,)).fetchone()
             if old and old["action"]!=action:raise HTTPException(409,"GPU action pending")
             c.execute("INSERT OR IGNORE INTO gpu_commands VALUES (?,?)",(jid,action))

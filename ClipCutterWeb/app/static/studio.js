@@ -454,10 +454,10 @@
        if(job.state==="batch_expanded")actions.append(button("Batch videos",()=>showBatch(job.id)));
        if(job.state==="review")actions.append(button("Review ranges",()=>showReview(job.id)));
        if(job.state==="failed"&&(job.message.startsWith("Drive intake:")||job.message.startsWith("YouTube intake:")))actions.append(button("Retry intake",async()=>{try{await api("/requests/"+job.id+"/intake","POST");status.textContent="Input intake requested";await refresh();}catch(err){status.textContent=err.message;}}));
-       if(job.gpu_command)actions.append(put("span",job.gpu_command==="cancel"?"Cancellation pending":"Retry pending"));
+       if(job.gpu_command)actions.append(put("span",job.gpu_command==="cancel"?(job.state==="cancelled"?"GPU cleanup pending":"Cancellation pending"):"Retry pending"));
        else{
          const gpuAction=(name,action)=>button(name,async()=>{try{await api("/requests/"+job.id+"/gpu/"+action,"POST");status.textContent="GPU "+action+" requested";await refresh();}catch(err){status.textContent=err.message;}});
-         if(job.state==="ready"&&(!job.gpu_phase||["new","create_intent","staging","start_intent","vps_new"].includes(job.gpu_phase))||job.state==="processing"&&["start_intent","processing","vps_processing"].includes(job.gpu_phase))actions.append(gpuAction(job.gpu_phase?.startsWith("vps_")?"Cancel VPS":"Cancel job","cancel"));
+         if(job.gpu_cancel_allowed===true)actions.append(gpuAction(job.gpu_phase?.startsWith("vps_")?"Cancel VPS":"Cancel job","cancel"));
          if(job.state==="failed"&&["failed","failed_clean","vps_failed"].includes(job.gpu_phase))actions.append(gpuAction(job.gpu_phase==="vps_failed"?"Retry VPS":"Retry GPU","retry"));
        }
        if(!job.gpu_command&&!gpuUploading&&(!job.gpu_phase||["acknowledged","failed_clean","cancelled_clean","vps_failed","vps_cancelled"].includes(job.gpu_phase))&&["awaiting_input","ready","failed","cancelled","completed"].includes(job.state)){

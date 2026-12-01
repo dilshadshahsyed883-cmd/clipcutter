@@ -227,9 +227,29 @@ class DispatchTests(unittest.TestCase):
             self.assertEqual(self.dispatch.tick(self.jid),"published")
         self.assertEqual(self.dispatch.tick(self.jid),"acknowledged")
 
-    def test_cancel_staging_retains_verified_inputs(self):
+    def test_cancel_local_attempt_without_worker(self):
+        self.dispatch.prepare(self.jid)
+        with patch.object(self.client,"capabilities",side_effect=DispatchError("offline")):
+            self.store.gpu_command(self.jid,"cancel")
+            self.assertEqual(self.store.get(self.jid)["state"],"cancelled")
+            self.assertEqual(self.dispatch._row(self.jid)["phase"],"cancelled_clean")
+            self.assertIsNone(self.dispatch.command(self.jid))
+        self.assertEqual(self.client.creates,0)
+
+    def test_cancel_after_full_upload_or_scan_is_rejected(self):
+        from fastapi import HTTPException
         self.dispatch.tick(self.jid)
+        with self.assertRaises(HTTPException) as err:self.store.gpu_command(self.jid,"cancel")
+        self.assertEqual(err.exception.status_code,409)
+        self.dispatch.tick(self.jid)
+        with self.assertRaises(HTTPException) as err:self.store.gpu_command(self.jid,"cancel")
+        self.assertEqual(err.exception.status_code,409)
+
+    def test_cancel_staging_retains_verified_inputs(self):
+        with patch.object(self.client,"put",side_effect=DispatchError("offline")):
+            with self.assertRaises(DispatchError):self.dispatch.tick(self.jid)
         self.store.gpu_command(self.jid,"cancel")
+        self.assertEqual(self.store.get(self.jid)["state"],"cancelled")
         self.assertEqual(self.dispatch.tick(self.jid,allow_start=False,observe_only=True),"cancelled_clean")
         self.assertEqual(self.store.get(self.jid)["state"],"cancelled")
         self.assertEqual(self.client.starts,0)
@@ -279,8 +299,10 @@ class DispatchTests(unittest.TestCase):
         self.assertTrue((self.store.root/"inputs"/self.jid/"source-0001.mp4").is_file())
 
     def test_confirmed_missing_cancelled_staging_releases_slot(self):
-        self.dispatch.tick(self.jid)
+        with patch.object(self.client,"put",side_effect=DispatchError("offline")):
+            with self.assertRaises(DispatchError):self.dispatch.tick(self.jid)
         self.store.gpu_command(self.jid,"cancel")
+        self.assertEqual(self.store.get(self.jid)["state"],"cancelled")
         caps={"active_renders":0,"source_sha":self.client.expected_sha,"boot_id":"a"*32}
         with patch.object(self.client,"capabilities",return_value=caps),patch.object(self.client,"status",side_effect=RemoteError(404,missing_attempt=True)):
             self.assertEqual(self.dispatch.tick(self.jid,allow_start=False,observe_only=True),"cancelled_clean")

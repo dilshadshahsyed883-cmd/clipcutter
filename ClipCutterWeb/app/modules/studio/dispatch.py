@@ -208,9 +208,10 @@ class Dispatcher:
             c.execute("BEGIN IMMEDIATE")
             current=self.store.row(c,jid)
             attempt=c.execute("SELECT attempt_id,phase FROM gpu_attempts WHERE job_id=?",(jid,)).fetchone()
-            if current["state"]!="ready" or not attempt or tuple(attempt)!=(a,row["phase"]):
-                raise DispatchError("Missing upload recovery state changed")
             command=c.execute("SELECT action FROM gpu_commands WHERE job_id=?",(jid,)).fetchone()
+            cancelled=current["state"]=="cancelled" and command and command["action"]=="cancel"
+            if (current["state"]!="ready" and not cancelled) or not attempt or tuple(attempt)!=(a,row["phase"]):
+                raise DispatchError("Missing upload recovery state changed")
             if command and command["action"]=="cancel":
                 c.execute("INSERT OR IGNORE INTO gpu_attempt_history VALUES (?,?,?,?)",(a,jid,"cancelled",int(time.time())))
                 c.execute("UPDATE gpu_attempts SET phase='cancelled_clean' WHERE job_id=? AND attempt_id=?",(jid,a))
@@ -306,17 +307,12 @@ class Dispatcher:
             a=row["attempt_id"];m=json.loads(row["manifest"])
             if row["phase"]=="failed_clean" and command=="retry":
                 return self.retry_failed(jid,row,m)
-            if row["gateway"]!=self.client.origin:
-                raise DispatchError("Worker configuration changed; reconcile recorded attempt")
             if row["phase"]=="new" and command=="cancel":
-                with self.store.connect() as c:
-                    c.execute("BEGIN IMMEDIATE")
-                    if self.store.row(c,jid)["state"]!="ready":raise DispatchError("Local cancellation state changed")
-                    c.execute("UPDATE requests SET state='cancelled',message='Cancelled before GPU dispatch; inputs retained',updated_at=? WHERE id=? AND owner=?",(int(time.time()),jid,self.store.owner))
-                    c.execute("UPDATE gpu_attempts SET phase='cancelled_clean' WHERE job_id=? AND attempt_id=?",(jid,a))
-                    c.execute("DELETE FROM gpu_commands WHERE job_id=? AND action='cancel'",(jid,))
+                self.store.finalize_queued_cancellations()
                 return "cancelled_clean"
             if row["phase"] in ("review_ready","acknowledged","failed_clean","cancelled_clean") and not command:return row["phase"]
+            if row["gateway"]!=self.client.origin:
+                raise DispatchError("Worker configuration changed; reconcile recorded attempt")
             caps=self.client.capabilities()
             source=caps.get("source_sha",self.client.expected_sha)
             if not isinstance(source,str) or not re.fullmatch(r"[a-f0-9]{40}",source):
@@ -355,6 +351,7 @@ class Dispatcher:
             self._validate(remote,row,m)
             record(self.store,jid,remote,parallel_limit=render_limit)
             state=remote["state"];local=self.store.get(jid)["state"]
+            command=self.command(jid)
             if command=="cancel" and state in ("staging","queued","running"):
                 remote=self.client.cancel(a);self._validate(remote,row,m)
                 state=remote["state"]
@@ -411,7 +408,12 @@ class Dispatcher:
                 with self.store.admission() if may_start else nullcontext():
                     if may_start and not may_start():return "paused"
                     if self.command(jid)=="cancel":return "cancel_pending"
-                    self._phase(jid,"start_intent")
+                    with self.store.connect() as c:
+                        c.execute("BEGIN IMMEDIATE")
+                        if self.store.row(c,jid)["state"]!="ready":return "cancel_pending"
+                        if c.execute("SELECT 1 FROM gpu_commands WHERE job_id=? AND action='cancel'",(jid,)).fetchone():return "cancel_pending"
+                        changed=c.execute("UPDATE gpu_attempts SET phase='start_intent' WHERE job_id=? AND attempt_id=? AND phase='staging'",(jid,a)).rowcount
+                        if changed!=1:return "cancel_pending"
                     remote=self.client.start(a)
                 self._validate(remote,row,m)
                 state=remote["state"]
