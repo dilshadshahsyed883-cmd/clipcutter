@@ -152,3 +152,17 @@
 .studio-queue-job-actions span{font-size:12px;color:#64748b}
 .studio-queue-empty{padding:0 18px}
 @media(max-width:760px){.studio-queue-job{align-items:flex-start;flex-direction:column;gap:10px}.studio-queue-job-actions{max-width:100%;justify-content:flex-start}.studio-queue-overview{padding:16px 14px}}
+
+/* Keep shared worker diagnostics in one disclosure, outside each queued job. */
+#studio .studio-queue-pill{flex-shrink:0;padding:6px 12px}
+#studio .studio-queue-pill[data-tone=neutral]{background:#f1f5f9;border-color:#e2e8f0;color:#475569}
+#studio .studio-queue-pill[data-tone=success]{background:#ecfdf5;border-color:#a7f3d0;color:#047857}
+#studio .studio-queue-metrics{display:flex;flex-wrap:wrap;gap:8px 18px;margin-top:16px;color:#64748b;font-size:12px;line-height:1.6}
+#studio .studio-queue-metrics>span{white-space:nowrap}
+#studio .studio-queue-metrics strong{color:#334155;font-weight:600;margin-left:4px;font-variant-numeric:tabular-nums}
+#studio #queue-worker-status[data-tone=warning]{color:#946200}
+#studio .studio-job-diagnostics{margin-top:10px;font-size:12px;color:#64748b;min-width:0}
+#studio .studio-job-diagnostics summary{cursor:pointer;width:fit-content;border-radius:3px}
+#studio .studio-job-diagnostics summary:focus-visible{outline:2px solid #4f46e5;outline-offset:3px}
+#studio .studio-job-diagnostics pre{box-sizing:border-box;white-space:pre-wrap;overflow-wrap:anywhere;max-width:100%;margin:8px 0 0;padding:10px 12px;border:1px solid #e2e8f0;border-radius:7px;background:#f8fafc;color:#475569;font-size:12px;line-height:1.6}
+

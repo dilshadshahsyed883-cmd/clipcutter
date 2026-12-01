@@ -1,4 +1,4 @@
-<link rel="stylesheet" href="/static/studio.css?v=20261201-production-queue-1">
+<link rel="stylesheet" href="/static/studio.css?v=20261201-queue-status-2">
 <div id="studio" data-kind="{{ page.key }}">
 <nav class="studio-subtabs" aria-label="{{ page.title }} sections">
 <button type="button" data-view="new" aria-pressed="true" aria-controls="studio-new">{{ 'New Request' if page.key == 'extractor' else 'New Analysis' }}</button>
@@ -59,8 +59,10 @@
 {% if page.key == 'extractor' %}
 <div class="studio-queue-overview">
 <div class="studio-heading"><h2>Production queue</h2><span id="queue-status" role="status" class="studio-queue-pill">Checking…</span></div>
+<div id="queue-metrics" class="studio-queue-metrics" aria-label="Queue activity"></div>
 <div class="studio-actions studio-queue-controls"><button id="queue-pause" class="studio-secondary" type="button" disabled>Pause Queue</button><button id="queue-resume" type="button" disabled>Resume Queue</button></div>
 <p id="queue-worker-status" class="studio-note">Checking worker status…</p>
+<details id="queue-diagnostics" class="studio-job-diagnostics" hidden><summary>Technical details</summary><pre id="queue-technical-status"></pre></details>
 <p class="studio-note">Pause holds new submissions; active scans and exports can finish.</p>
 </div>
 <div id="request-rows" class="studio-queue-jobs" aria-label="Production requests"></div>
@@ -96,4 +98,5 @@
 </form>
 </dialog>
 {% endif %}
-</div><script defer src="/static/studio.js?v=20261201-worker-status-4"></script>
+</div><script defer src="/static/studio.js?v=20261201-queue-status-5"></script>
+
