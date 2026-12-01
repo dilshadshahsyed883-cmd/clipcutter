@@ -45,6 +45,20 @@ class DefaultsStore:
             c.execute("INSERT INTO extractor_defaults VALUES(1,?) ON CONFLICT(id) DO UPDATE SET settings=excluded.settings",(updated.model_dump_json(),))
         return updated
 
+    def save_config(self,value:ExtractorDefaults):
+        """Advanced settings saves must not overwrite omitted user preferences."""
+        with self.store.connect() as c:
+            c.execute("BEGIN IMMEDIATE")
+            row=c.execute("SELECT settings FROM extractor_defaults WHERE id=1").fetchone()
+            current=ExtractorDefaults.model_validate_json(row[0]) if row else ExtractorDefaults()
+            data=value.model_dump()
+            for key in ("cut_mode","include_audio"):
+                if key not in value.model_fields_set:
+                    data[key]=getattr(current,key)
+            updated=ExtractorDefaults.model_validate(data)
+            c.execute("INSERT INTO extractor_defaults VALUES(1,?) ON CONFLICT(id) DO UPDATE SET settings=excluded.settings",(updated.model_dump_json(),))
+        return updated
+
     def save(self,value):
         with self.store.connect() as c:
             c.execute("INSERT INTO extractor_defaults VALUES(1,?) ON CONFLICT(id) DO UPDATE SET settings=excluded.settings",(value.model_dump_json(),))

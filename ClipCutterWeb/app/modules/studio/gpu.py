@@ -243,7 +243,7 @@ def get_extractor_defaults(s:GPUStore=Depends(gpu_store)):
 
 @router.post("/extractor-defaults",dependencies=[Depends(require_csrf)])
 def save_extractor_defaults(value:ExtractorDefaults,s:GPUStore=Depends(gpu_store)):
-    return DefaultsStore(s.store).save(value)
+    return DefaultsStore(s.store).save_config(value)
 
 @router.get("/youtube-proxy")
 def get_youtube_proxy(s:GPUStore=Depends(gpu_store)):

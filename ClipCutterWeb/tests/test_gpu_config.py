@@ -61,10 +61,16 @@ class GPUWebTests(unittest.TestCase):
         data={"output_folder":"https://drive.google.com/drive/folders/abcdef123456789","reference_mode":"upload","mode":"manual","threshold":.65,"scan_quality":"thorough"}
         self.assertEqual(self._post(path,"invalid",data).status_code,403)
         self.assertEqual(self._post(path,csrf,data).status_code,200)
-        self.assertEqual(self.client.get("/api/v1/studio/extractor-defaults").json(),data)
+        self.assertEqual(self.client.get("/api/v1/studio/extractor-defaults").json(),{**data,"cut_mode":"copy","include_audio":True})
+        prefs={"cut_mode":"smart","include_audio":False}
+        self.assertEqual(self._post("/api/v1/studio/extractor-preferences",csrf,prefs).status_code,200)
+        self.assertEqual(self._post(path,csrf,data).status_code,200)
+        self.assertEqual(self.client.get("/api/v1/studio/extractor-defaults").json(),{**data,**prefs})
         self.assertEqual(self._post(path,csrf,{"threshold":2}).status_code,422)
         self.assertEqual(self._post(path,csrf,{}).json()["reference_mode"],"library")
         self.assertEqual(self.client.get(path).json()["threshold"],.4)
+        self.assertEqual(self.client.get(path).json()["cut_mode"],"smart")
+        self.assertFalse(self.client.get(path).json()["include_audio"])
 
     def test_web_proxy_management(self):
         path=API+"/youtube-proxy"
