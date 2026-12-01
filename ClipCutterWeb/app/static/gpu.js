@@ -75,7 +75,7 @@
       if(action==="start"){startConfigDisabled=disabled||s.action==="start";updateStart();}
       else setDisabled("gpu-"+action,disabled);
     }
-    setText("gpu-capability",(enabled?"Scheduler enabled":"Scheduler gated")+" · Queue: "+(s.paused?"Paused":"Active")+" · "+(s.status||"offline"));
+    setText("gpu-capability",(enabled?"Scheduler enabled":"Scheduler gated")+" · Queue: "+(s.paused?"Paused":"Active")+" · "+(s.display_status||"Checking Worker"));
     $("gpu-capability").title=cfg.message;
   }
   for(const action of ["start","stop"]){
