@@ -427,7 +427,10 @@
  }
  async function refresh(){
    if(refreshing||document.hidden)return;refreshing=true;
-   try{const data=await api("/requests?kind="+kind),rows=$("request-rows");rows.replaceChildren();queueState(data.paused,data.requests);
+   try{const data=await api("/requests?kind="+kind),rows=$("request-rows");
+     if(kind==="extractor")await refreshQueueWorker(data.paused,data.requests);
+     else queueState(data.paused,data.requests);
+     rows.replaceChildren();
      jobLabels.clear();latestJobs.clear();for(const job of data.requests){jobLabels.set(job.id,displayJobId(job));latestJobs.set(job.id,job);}
      const complete=data.requests.filter(j=>j.state==="completed"&&!deleted.has(j.id));
      if(kind==="extractor")renderOutputJobs(complete);
@@ -446,7 +449,7 @@
          title.title="Request ID: "+job.id;
          const detail=put("p",label.charAt(0).toUpperCase()+label.slice(1)+(job.state!=="completed"&&job.progress!==null?" · "+job.progress+"%":""));
          detail.className="studio-note";info.append(title,detail);
-         if(job.state!=="completed"&&job.message){const message=put("p",job.message);message.className="studio-note";info.append(message);}
+         if(job.state!=="completed"&&job.message){const message=put("p",queueGroup==="deploying"&&job.state==="ready"&&job.message.startsWith("Waiting for GPU:")?"Deploying":job.message);message.className="studio-note";info.append(message);}
          tr.append(info);
        }else{[job.id.slice(0,8),gpuUploading?(job.progress===100?"GPU input ready":"Uploading to GPU"):job.state.replaceAll("_"," "),job.progress===null?"—":job.progress+"%",job.message].forEach(t=>tr.append(put("td",t)));}
        const actions=document.createElement(kind==="extractor"?"div":"td");if(kind==="extractor"){actions.className="studio-actions studio-queue-job-actions";actions.append(button("Rename",()=>openBatchRename(job)));}if(kind!=="extractor"||job.state==="completed")actions.append(button("Outputs",()=>showOutputs(job.id)));
@@ -466,7 +469,6 @@
        }
        if(job.state==="awaiting_input")actions.append(button("Cancel",async()=>{try{await api("/requests/"+job.id+"/cancel","POST");await refresh();if(selected===job.id)await showOutputs(job.id);}catch(err){status.textContent=err.message;}}));
        tr.append(actions);rows.append(tr);}
-     if(kind==="extractor")await refreshQueueWorker(data.paused,data.requests);
    }catch(err){status.textContent="Refresh failed: "+err.message;}finally{refreshing=false;}
  }
  let queueBusy=false, queueConfig=null, queueGroup=null, queueJobs=[];
@@ -494,7 +496,7 @@
    queueGroup=worker?.status??null;
    const inst=worker?.instances?.[0];
    const progress=inst?.pulling_progress;
-   $("queue-worker-status").textContent=queueConfig?
+   $("queue-worker-status").textContent=queueGroup==="deploying"?"Deploying":queueConfig?
      (queueConfig.auto_start?"Automatic":"Manual")+" · "+(queueConfig.scheduler?.online?(queueConfig.scheduler.status||"unknown").replaceAll("_"," "):"scheduler offline")+" · "+(queueGroup??"worker status unavailable")+(progress!=null?" · image "+Number(progress).toFixed(1).replace(/\.0$/,"")+"%":""):
      "Worker configuration unavailable";
    queueState(queueConfig?.scheduler?.paused??paused,jobs);
