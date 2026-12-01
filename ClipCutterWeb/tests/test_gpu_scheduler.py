@@ -107,6 +107,22 @@ class PipelineLaneTests(unittest.TestCase):
                 self.assertFalse(s._may_start(2))
             finally:self.release.set()
 
+    def test_deploying_worker_holds_remote_attempts_until_ready(self):
+        s=self.scheduler
+        self.rows[2]["phase"]="create_intent"
+        s.last_error="worker_reconcile_required: Worker HTTP 503"
+        s.last_error_until=__import__("time").monotonic()+60
+        with patch.object(s,"_jobs",return_value=self.rows),patch.object(s.lifecycle,"tick",return_value="downloading_healthy") as life,patch.object(s.lifecycle,"snapshot",return_value=self.record),patch.object(s.dispatch,"tick",side_effect=self.fake_tick) as dispatch:
+            try:
+                s.tick()
+                self.assertEqual(s.flights,{})
+                dispatch.assert_not_called()
+                self.assertEqual(s.control.snapshot()["status"],"downloading_healthy")
+                life.return_value="worker_busy"
+                s.tick()
+                self.assertEqual(set(s.flights),{"upload","observe","delivery"})
+            finally:self.release.set()
+
     def test_unknown_remote_activity_does_not_admit_new_job(self):
         s=self.scheduler
         self.record["worker_counts"]["staging"]=1
