@@ -13,7 +13,7 @@
 {% if page.key == 'extractor' %}<div class="studio-source-controls">{% endif %}
 <label>Source link (Drive / YouTube) <input name="source" type="url" required maxlength="2048" placeholder="Paste video or Drive URL" autocomplete="off"></label>
 {% if page.key == 'extractor' %}
-<label>Cut Mode <select name="cut_mode"><option value="accurate" selected>Accurate</option><option value="copy">Fast</option><option value="smart">Smart</option></select></label>
+<label>Cut Mode <select name="cut_mode"><option value="accurate">Accurate</option><option value="copy" selected>Fast</option><option value="smart">Smart</option></select></label>
 <label>Audio <select name="include_audio"><option value="true" selected>Yes</option><option value="false">No</option></select></label>
 </div>
 <input name="output_folder" type="hidden" value="">
@@ -76,4 +76,4 @@
 <h2>{{ "Verified outputs" if page.key == "extractor" else "Analysis results" }}</h2>{% if page.key == "extractor" %}<p id="output-job-status" class="studio-note" role="status" aria-live="polite"></p><div id="output-jobs"></div><div id="output-parking" hidden><div id="output-job-detail">{% else %}<label>Completed request <select id="result-request"><option value="">Select a request</option></select></label>{% endif %}<div id="person-results"></div><p id="output-status" role="status">Select Outputs on a request to inspect its available files.</p>
 {% if page.key == "extractor" %}<div id="output-controls" class="studio-actions" hidden><label>Output view <select id="output-view"><option value="list">List</option><option value="grid">Thumbnail grid</option></select></label><button type="button" id="output-select-all" class="studio-secondary">Select All</button><button type="button" id="output-deselect-all" class="studio-secondary">Deselect All</button><button type="button" id="output-delete-selected" class="studio-danger">Delete Selected</button><span class="studio-note">Delete here affects the local library only; delivered Drive files are unchanged.</span><button type="button" id="output-zip" class="studio-secondary">Download Selected ZIP</button></div>{% endif %}<div id="output-list"></div><video id="output-preview" controls preload="metadata" hidden></video>{% if page.key == "extractor" %}</div></div>{% endif %}
 </section>
-</div><script defer src="/static/studio.js?v=20261129-cut-audio-1"></script>
+</div><script defer src="/static/studio.js?v=20261201-preferences-1"></script>
