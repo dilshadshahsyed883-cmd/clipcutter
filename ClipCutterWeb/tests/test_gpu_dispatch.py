@@ -150,6 +150,37 @@ class DispatchTests(unittest.TestCase):
             self.assertEqual(self.store.get(self.jid)["state"],"processing")
             self.assertEqual(self.store.get(self.jid)["progress"],0)
 
+    def test_scheduler_upload_burst_preserves_acknowledged_offsets(self):
+        def put(a,n,offset,data):
+            self.assertEqual(data,VIDEO[offset:offset+len(data)])
+            self.assertEqual(offset,self.client.remote["uploaded"][n])
+            self.client.remote["uploaded"][n]=offset+len(data)
+            return {"offset":offset+len(data)}
+        with patch("app.modules.studio.dispatch.CHUNK",2),patch.object(self.client,"put",side_effect=put) as send:
+            self.assertEqual(self.dispatch.tick(self.jid,may_start=lambda:True),"staging")
+            self.assertEqual(send.call_count,8)
+            self.assertEqual(self.client.remote["uploaded"]["source.video"],16)
+            self.assertEqual(self.dispatch.tick(self.jid,may_start=lambda:True),"staging")
+            self.assertEqual(self.client.remote["uploaded"]["source.video"],len(VIDEO))
+            self.assertEqual(self.store.get(self.jid)["progress"],100)
+            self.assertEqual(self.client.starts,0)
+            self.assertEqual(self.dispatch.tick(self.jid,may_start=lambda:True),"running")
+
+    def test_scheduler_upload_burst_stops_when_paused(self):
+        def put(a,n,offset,data):
+            self.client.remote["uploaded"][n]=offset+len(data)
+            return {"offset":offset+len(data)}
+        def may_start():
+            return self.client.remote is None or self.client.remote["uploaded"]["source.video"]<5
+        with patch("app.modules.studio.dispatch.CHUNK",5),patch.object(self.client,"put",side_effect=put) as send:
+            self.assertEqual(self.dispatch.tick(self.jid,may_start=may_start),"paused")
+            self.assertEqual(send.call_count,1)
+            self.assertEqual(self.client.remote["uploaded"]["source.video"],5)
+            self.assertEqual(self.store.get(self.jid)["progress"],500//len(VIDEO))
+            self.assertEqual(self.dispatch.tick(self.jid,may_start=lambda:True),"staging")
+            self.assertEqual(self.client.remote["uploaded"]["source.video"],len(VIDEO))
+            self.assertEqual(self.client.creates,1)
+
     def test_gpu_upload_bad_ack_does_not_advance_progress(self):
         with patch.object(self.client,"put",return_value={"offset":1}):
             with self.assertRaisesRegex(DispatchError,"Unexpected upload acknowledgement"):
