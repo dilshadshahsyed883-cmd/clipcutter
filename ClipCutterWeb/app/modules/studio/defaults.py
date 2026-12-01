@@ -4,7 +4,11 @@ from urllib.parse import urlsplit
 from pydantic import Field, field_validator
 from .contracts import Strict, JobRequest, Extractor, drive_link
 
-class ExtractorDefaults(Strict):
+class ExtractorPreferences(Strict):
+    cut_mode: Literal["accurate","copy","smart"] = "copy"
+    include_audio: bool = True
+
+class ExtractorDefaults(ExtractorPreferences):
     output_folder: str | None = Field(default=None,max_length=2048)
     reference_mode: Literal["library","upload","drive"] = "library"
     mode: Literal["reference","manual"] = "reference"
@@ -32,6 +36,15 @@ class DefaultsStore:
             row=c.execute("SELECT settings FROM extractor_defaults WHERE id=1").fetchone()
         return ExtractorDefaults.model_validate_json(row[0]) if row else ExtractorDefaults()
 
+    def save_preferences(self,value:ExtractorPreferences):
+        with self.store.connect() as c:
+            c.execute("BEGIN IMMEDIATE")
+            row=c.execute("SELECT settings FROM extractor_defaults WHERE id=1").fetchone()
+            current=ExtractorDefaults.model_validate_json(row[0]) if row else ExtractorDefaults()
+            updated=ExtractorDefaults.model_validate({**current.model_dump(),**value.model_dump()})
+            c.execute("INSERT INTO extractor_defaults VALUES(1,?) ON CONFLICT(id) DO UPDATE SET settings=excluded.settings",(updated.model_dump_json(),))
+        return updated
+
     def save(self,value):
         with self.store.connect() as c:
             c.execute("INSERT INTO extractor_defaults VALUES(1,?) ON CONFLICT(id) DO UPDATE SET settings=excluded.settings",(value.model_dump_json(),))
@@ -43,6 +56,6 @@ def fixed_request(req:JobRequest):
         return req
     data=req.model_dump()
     data["settings"].update(gpu_clip_extraction=False,stitched=False,
-        include_audio=req.settings.include_audio and req.input.source_kind!="youtube",quality=100,max_short_side=0,
+        include_audio=req.settings.include_audio,quality=100,max_short_side=0,
         framing="whole",minimum_ms=None,maximum_ms=None)
     return JobRequest.model_validate(data)

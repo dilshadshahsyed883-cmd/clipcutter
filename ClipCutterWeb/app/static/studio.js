@@ -37,14 +37,20 @@
    $("add-range").onclick=()=>fields($("range-list"),["Start (s)","End (s)"],[0,2],1000);
    $("add-range").click();mode.onchange=sync;sync();
  }else $("add-region").onclick=()=>fields($("region-list"),["X","Y","Width","Height"],[0,0,.25,.25],32);
- let driveAudio="true";
+ let preferenceWrite=Promise.resolve();
+ function rememberPreferences(){
+   if(!defaultsReady)return;
+   const value={cut_mode:form.elements.cut_mode.value,include_audio:form.elements.include_audio.value==="true"};
+   preferenceWrite=preferenceWrite.then(()=>api("/extractor-preferences","POST",value)).catch(err=>{status.textContent="Could not save preferences: "+err.message;});
+ }
+ if(kind==="extractor")for(const k of ["cut_mode","include_audio"])form.elements[k].addEventListener("change",()=>{syncSource();rememberPreferences();});
  function syncSource(){
    let yt=false;try{yt=["www.youtube.com","youtube.com","m.youtube.com","youtu.be"].includes(new URL(form.elements.source.value.trim()).hostname);}catch{}
    if(kind==="extractor"){
      const audio=form.elements.include_audio;
-     if(yt){if(!audio.disabled)driveAudio=audio.value;audio.value="false";audio.disabled=true;}
-     else if(audio.disabled){audio.disabled=false;audio.value=driveAudio;}
-     $("source-note").hidden=!yt;
+     const note=$("source-note");
+     note.hidden=!yt;
+     note.textContent=audio.value==="true"?"YouTube: video + audio (up to 1080p).":"YouTube: video only (up to 1080p).";
    }
  }
  form.elements.source.addEventListener("input",syncSource);syncSource();
@@ -62,7 +68,7 @@
    const f=new FormData(form), get=k=>f.get(k), num=k=>Number(get(k)), bool=k=>get(k)==="true", opt=k=>String(get(k)||"").trim()||null;
    const input={source:String(get("source")).trim(),source_kind:"auto",output_folder:opt("output_folder")};
    let settings={kind,reference_link:null};
-   if(kind==="extractor")Object.assign(settings,{mode:get("mode"),threshold:num("threshold"),scan_quality:get("scan_quality"),gpu_clip_extraction:false,cut_mode:get("cut_mode"),stitched:false,include_audio:$("source-note").hidden&&bool("include_audio"),quality:100,max_short_side:0,framing:"whole",ranges:get("mode")==="manual"?values("range-list").map(([a,b])=>({start_ms:Math.round(a*1000),end_ms:Math.round(b*1000)})):[],minimum_ms:null,maximum_ms:null});
+   if(kind==="extractor")Object.assign(settings,{mode:get("mode"),threshold:num("threshold"),scan_quality:get("scan_quality"),gpu_clip_extraction:false,cut_mode:get("cut_mode"),stitched:false,include_audio:bool("include_audio"),quality:100,max_short_side:0,framing:"whole",ranges:get("mode")==="manual"?values("range-list").map(([a,b])=>({start_ms:Math.round(a*1000),end_ms:Math.round(b*1000)})):[],minimum_ms:null,maximum_ms:null});
    else Object.assign(settings,{sample_interval_ms:num("sample_interval_ms"),similarity_threshold:num("similarity_threshold"),dominant_face_ratio:num("dominant_face_ratio"),ignore_background_faces:form.elements.ignore_background_faces.checked,ignore_static_faces:form.elements.ignore_static_faces.checked,ignore_regions:values("region-list").map(([x,y,w,h])=>({x,y,w,h}))});
    return {input,settings};
  }
@@ -463,10 +469,11 @@
  async function queueCommand(action){if(queueBusy)return;queueBusy=true;$("queue-pause").disabled=$("queue-resume").disabled=true;try{const data=await api("/queue/"+action,"POST");queueBusy=false;queueState(data.paused);status.textContent=data.paused?"Queue paused; active work may finish.":"Queue resumed";}catch(err){status.textContent=err.message;}finally{queueBusy=false;await refresh();}}
  $("queue-pause").onclick=()=>queueCommand("pause");$("queue-resume").onclick=()=>queueCommand("resume");
  setView("new");
- if(kind==="extractor"){referenceBusy(true);api("/extractor-defaults").then(cfg=>{
-   for(const k of ["output_folder","mode","threshold","scan_quality"])form.elements[k].value=cfg[k]??"";
-   form.elements.mode.onchange();return loadLibrary();
- }).then(()=>{defaultsReady=true;referenceBusy(false);
+ if(kind==="extractor"){referenceBusy(true);for(const k of ["cut_mode","include_audio"])form.elements[k].disabled=true;api("/extractor-defaults").then(cfg=>{
+   for(const k of ["output_folder","mode","threshold","scan_quality","cut_mode"])form.elements[k].value=cfg[k]??"";
+   form.elements.include_audio.value=String(cfg.include_audio??true);
+   syncSource();form.elements.mode.onchange();return loadLibrary();
+ }).then(()=>{defaultsReady=true;for(const k of ["cut_mode","include_audio"])form.elements[k].disabled=false;referenceBusy(false);
  }).catch(err=>{status.textContent="Cannot load extractor settings or saved references: "+err.message+". Reload to retry.";});}
  refresh();const timer=setInterval(refresh,10000);window.addEventListener("pagehide",()=>clearInterval(timer),{once:true});
 })();

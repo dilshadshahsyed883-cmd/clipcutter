@@ -1,4 +1,4 @@
-"""Bounded, video-only YouTube intake using the approved local runtime.
+"""Bounded YouTube MP4 intake using the approved local runtime.
 Credentials never cross the API; subprocess output is private and discarded.
 """
 import fcntl
@@ -24,7 +24,7 @@ TIMEOUT=3600
 
 def available():
     return all(p.is_file() and os.access(p,os.X_OK) for p in
-               (RUNTIME/"yt-dlp",RUNTIME/"deno",Path("/usr/bin/ffprobe")))
+               (RUNTIME/"yt-dlp",RUNTIME/"deno",Path("/usr/bin/ffprobe"),Path("/usr/bin/ffmpeg")))
 
 def download_routes(store):
     return ProxyStore(store).routes()
@@ -51,7 +51,7 @@ ERROR_MESSAGES={
     "transport":"YouTube proxy connection failed",
     "auth":"YouTube authentication required; this video cannot be downloaded without account access",
     "unavailable":"YouTube video unavailable; check source permissions",
-    "other":"YouTube download failed or requested video-only format unavailable",
+    "other":"YouTube download failed or requested media format unavailable",
 }
 
 def playback_attempts(routes):
@@ -66,9 +66,11 @@ def attempt_config(work,proxy):
         f.write("--proxy "+shlex.quote(proxy)+"\n")
     return config
 
-def command(url, work, limit, client="default", config=None):
+def command(url, work, limit, client="default", config=None, include_audio=False):
     extra=[] if config is None else ["--config-locations",str(config)]
     if client!="default":extra += ["--extractor-args","youtube:player_client="+client]
+    video="bv[height<=1080][ext=mp4]"
+    fmt=video+"+ba[ext=m4a]/b[height<=1080][ext=mp4][acodec!=none]" if include_audio else video
     return [str(RUNTIME/"yt-dlp"),"--ignore-config"]+extra+["--no-playlist",
             "--no-cache-dir","--no-progress","--no-warnings","--no-mtime",
             "--no-remote-components","--no-plugin-dirs",
@@ -76,7 +78,7 @@ def command(url, work, limit, client="default", config=None):
             "--ffmpeg-location","/usr/bin","--socket-timeout","30",
             "--retries","2","--fragment-retries","2","--max-filesize",str(limit),
             "--match-filter","!is_live",
-            "-f","bv[height<=1080][ext=mp4]",
+            "-f",fmt,"--merge-output-format","mp4",
             "-o",str(work/"source.%(ext)s"),"--",youtube_link(url)]
 
 def stop(proc):
@@ -85,7 +87,7 @@ def stop(proc):
         except ProcessLookupError: pass
         proc.wait()
 
-def verify(path):
+def verify(path,include_audio=False):
     try:
         p=subprocess.run(["/usr/bin/ffprobe","-v","error","-show_entries",
                           "stream=codec_type,height,width:format=duration","-of","json",str(path)],
@@ -94,14 +96,15 @@ def verify(path):
         streams=data["streams"]
         video=[s for s in streams if s.get("codec_type")=="video"]
         duration=float(data["format"]["duration"])
-        if (len(video)!=1 or any(s.get("codec_type")=="audio" for s in streams)
+        audio=[s for s in streams if s.get("codec_type")=="audio"]
+        if (len(video)!=1 or len(audio)!=(1 if include_audio else 0)
                 or not 0<video[0]["height"]<=1080 or not 0<video[0]["width"]
                 or not 0<duration<=86400):
             raise ValueError()
     except (ValueError,KeyError,TypeError,OSError,subprocess.SubprocessError):
-        raise RuntimeError("YouTube file failed video-only media verification") from None
+        raise RuntimeError("YouTube file failed requested audio/video media verification") from None
 
-def download(store,url,target,remaining,progress=None):
+def download(store,url,target,remaining,progress=None,*,include_audio=False):
     if not available():
         raise RuntimeError("YouTube runtime not configured")
     url=youtube_link(url)
@@ -132,7 +135,7 @@ def download(store,url,target,remaining,progress=None):
                      **{k:proxy for k in ("HTTP_PROXY","HTTPS_PROXY","ALL_PROXY","http_proxy","https_proxy","all_proxy")},
                      "NO_PROXY":"","no_proxy":""}
                 with (work/"error.log").open("w+b") as log:
-                    proc=subprocess.Popen(command(url,work,limit,client,config),stdin=subprocess.DEVNULL,
+                    proc=subprocess.Popen(command(url,work,limit,client,config,include_audio=include_audio),stdin=subprocess.DEVNULL,
                                           stdout=subprocess.DEVNULL,stderr=log,env=env,
                                           start_new_session=True)
                     last_progress=0.0
@@ -164,7 +167,7 @@ def download(store,url,target,remaining,progress=None):
                 media=work/"source.mp4"
                 if media.is_symlink() or not media.is_file() or not 0<media.stat().st_size<=limit:
                     raise RuntimeError("YouTube did not return one valid MP4")
-                verify(media)
+                verify(media,include_audio=include_audio)
                 sha,md5=hashlib.sha256(),hashlib.md5(usedforsecurity=False)
                 with media.open("rb") as f:
                     for chunk in iter(lambda:f.read(1024*1024),b""):

@@ -26,7 +26,7 @@ class YoutubeTests(unittest.TestCase):
     def test_contract(self):
         p={"request_id":"a"*32,"input":{"source":URL,"source_kind":"youtube"},
            "settings":{"kind":"extractor","mode":"manual","ranges":[{"start_ms":0,"end_ms":1000}]}}
-        with self.assertRaises(ValidationError):JobRequest.model_validate(p)
+        self.assertTrue(JobRequest.model_validate(p).settings.include_audio)
         p["settings"]["include_audio"]=False
         self.assertEqual(JobRequest.model_validate(p).input.source,URL)
 
@@ -35,6 +35,9 @@ class YoutubeTests(unittest.TestCase):
         self.assertIn("--no-playlist",args)
         self.assertIn("bv[height<=1080][ext=mp4]",args)
         self.assertEqual(args[-2:],["--",URL])
+        audio=youtube.command(URL,Path("/private"),1000,include_audio=True)
+        self.assertIn("bv[height<=1080][ext=mp4]+ba[ext=m4a]/b[height<=1080][ext=mp4][acodec!=none]",audio)
+        self.assertEqual(audio[audio.index("--merge-output-format")+1],"mp4")
         self.assertNotIn("--cookies-from-browser",args)
         self.assertNotIn("--cookies",args)
 
@@ -44,7 +47,7 @@ class YoutubeTests(unittest.TestCase):
             def job(key):
                 return s.create(JobRequest.model_validate({"request_id":key*32,
                     "input":{"source":URL,"source_kind":"youtube"},"settings":{"kind":"analyzer"}}))["id"]
-            def fake(store,url,target,remaining,progress=None):
+            def fake(store,url,target,remaining,progress=None,*,include_audio=False):
                 data=b"\x00\x00\x00\x18ftypmp42"
                 target.write_bytes(data)
                 return {"name":"source.mp4","size":len(data),"sha256":hashlib.sha256(data).hexdigest(),
@@ -55,11 +58,27 @@ class YoutubeTests(unittest.TestCase):
             self.assertEqual(s.get(jid)["state"],"ready")
             m=json.loads((s.root/"inputs"/jid/"manifest.json").read_text())
             self.assertEqual(m["files"][0]["youtube_id"],"NMeVJDrpQO8")
+            for key,wanted in [("c",True),("d",False)]:
+                req=JobRequest.model_validate({"request_id":key*32,"input":{"source":URL,"source_kind":"youtube"},
+                    "settings":{"kind":"extractor","mode":"manual","ranges":[{"start_ms":0,"end_ms":1000}],"include_audio":wanted}})
+                child=s.create(req)["id"]
+                with patch("app.modules.studio.youtube.download",side_effect=fake) as dl:stage(s,child)
+                self.assertEqual(s.get(child)["state"],"ready")
+                self.assertEqual(dl.call_args.kwargs["include_audio"],wanted)
             bad=job("b")
             with patch("app.modules.studio.youtube.download",side_effect=RuntimeError("YouTube authentication rejected")):
                 stage(s,bad)
             self.assertEqual(s.get(bad)["state"],"failed")
             self.assertTrue(s.get(bad)["message"].startswith("YouTube intake:"))
+
+    def test_verify_audio_selection(self):
+        video={"codec_type":"video","height":1080,"width":1920}
+        for has_audio in (False,True):
+            payload={"streams":[video]+([{"codec_type":"audio"}] if has_audio else []),"format":{"duration":"10"}}
+            with patch.object(youtube.subprocess,"run",return_value=MagicMock(stdout=json.dumps(payload))):
+                youtube.verify(Path("source.mp4"),include_audio=has_audio)
+                with self.assertRaisesRegex(RuntimeError,"audio/video media verification"):
+                    youtube.verify(Path("source.mp4"),include_audio=not has_audio)
 
     def test_private_proxy_routes_and_config(self):
         with tempfile.TemporaryDirectory() as td:

@@ -7,7 +7,7 @@ from typing import Literal
 from app.auth import Principal,current_principal
 from app.modules.admin.security import require_csrf
 from .contracts import JobRequest
-from .defaults import DefaultsStore, fixed_request
+from .defaults import DefaultsStore, ExtractorPreferences, fixed_request
 from .store import Store
 from .intake import Bridge
 from .scheduler import Control
@@ -24,6 +24,10 @@ def store(principal:Principal=Depends(current_principal)):
 @router.get("/extractor-defaults")
 def extractor_defaults(s:Store=Depends(store)):
     return DefaultsStore(s).get()
+
+@router.post("/extractor-preferences",dependencies=[Depends(require_csrf)])
+def extractor_preferences(value:ExtractorPreferences,s:Store=Depends(store)):
+    return DefaultsStore(s).save_preferences(value)
 
 @router.get("/capabilities")
 def capabilities(_:Principal=Depends(current_principal)):

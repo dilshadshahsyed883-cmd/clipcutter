@@ -9,7 +9,7 @@ from pydantic import ValidationError
 from app.main import create_app
 from app.modules.studio.contracts import JobRequest
 from app.modules.studio.store import Store
-from app.modules.studio.defaults import DefaultsStore, ExtractorDefaults, fixed_request
+from app.modules.studio.defaults import DefaultsStore, ExtractorDefaults, ExtractorPreferences, fixed_request
 import test_admin_security
 
 FILE="https://drive.google.com/file/d/abcdef123456789/view"
@@ -49,6 +49,11 @@ class SimplifiedExtractorTests(unittest.TestCase):
             owner.save(value)
             self.assertEqual(DefaultsStore(Store("owner",root)).get(),value)
             self.assertEqual(DefaultsStore(Store("another",root)).get(),ExtractorDefaults())
+            changed=owner.save_preferences(ExtractorPreferences(cut_mode="smart",include_audio=False))
+            self.assertEqual(changed.output_folder,FOLDER)
+            self.assertEqual(changed.mode,"manual")
+            self.assertFalse(DefaultsStore(Store("owner",root)).get().include_audio)
+            self.assertEqual(DefaultsStore(Store("another",root)).get().cut_mode,"copy")
             owner.save(ExtractorDefaults())
             self.assertEqual(owner.get(),ExtractorDefaults())
             with self.assertRaises(ValidationError):ExtractorDefaults(output_folder=FILE)
@@ -62,6 +67,8 @@ class SimplifiedExtractorTests(unittest.TestCase):
         self.assertTrue(original.settings.gpu_clip_extraction)
         p["input"].update(source="https://www.youtube.com/watch?v=NMeVJDrpQO8",source_kind="youtube")
         self.assertFalse(fixed_request(JobRequest.model_validate(p)).settings.include_audio)
+        p["settings"]["include_audio"]=True
+        self.assertTrue(fixed_request(JobRequest.model_validate(p)).settings.include_audio)
 
 class LedgerTests(unittest.TestCase):
     def test_persistence_and_verified_receipt(self):
@@ -114,6 +121,16 @@ class StudioWebTests(unittest.TestCase):
         self.assertEqual(settings["quality"],100)
         self.assertFalse(settings["include_audio"])
         self.assertEqual(settings["cut_mode"],"smart")
+
+    def test_preferences_api(self):
+        csrf=self._signed_in()
+        self.assertEqual(self.client.get(API+"/extractor-defaults").json()["cut_mode"],"copy")
+        value={"cut_mode":"smart","include_audio":False}
+        self.assertEqual(self._post(API+"/extractor-preferences","invalid",value).status_code,403)
+        response=self._post(API+"/extractor-preferences",csrf,value)
+        self.assertEqual(response.status_code,200,response.text)
+        self.assertFalse(self.client.get(API+"/extractor-defaults").json()["include_audio"])
+        self.assertEqual(self.client.get(API+"/extractor-defaults").json()["cut_mode"],"smart")
 
     def test_admission_security_and_cancel(self):
         self.assertEqual(self.client.get(API+"/requests?kind=extractor").status_code,401)

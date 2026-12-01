@@ -142,6 +142,4 @@ class JobRequest(Strict):
             raise ValueError("Choose Drive or uploaded references, not both")
         if isinstance(self.settings,Extractor) and self.settings.mode=="manual" and self.input.source_kind not in ("auto","video","youtube"):
             raise ValueError("Manual ranges require a single video source")
-        if self.input.source_kind=="youtube" and isinstance(self.settings,Extractor) and self.settings.include_audio:
-            raise ValueError("YouTube intake is video-only; select Remove audio")
         return self
