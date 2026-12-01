@@ -26,6 +26,24 @@ class GPUContractTests(unittest.TestCase):
         for change in ({"salad_max_reallocations":4},{"image_pull_threshold":0},{"image_pull_seconds":4},{"parallel":3},{"salad_organization":"../other"},{"worker_gateway":"http://example.org"},{"worker_key":"x"*16}):
             with self.assertRaises(ValidationError): GPUUpdate.model_validate(change)
 
+    def test_worker_display_status_preserves_progress_and_persistent_errors(self):
+        from app.modules.studio.gpu import worker_display_status
+        cfg=GPUSettings()
+        def show(status,record=None,group="deploying",since=990):
+            return worker_display_status({"status":status,"online":True,"status_since":since},
+                                         record or {},{"status":group},cfg,1000)
+        self.assertEqual(show("downloading_healthy",{"progress":45}),"Deploying – Downloading 45%")
+        self.assertEqual(show("reallocate_pending_confirmation",{"attempts":2}),"Reallocating – Attempt 2/3")
+        self.assertEqual(show("retry_cycle_cooldown",{"retry_after":1240}),"Cooldown – 240 seconds remaining")
+        self.assertEqual(show("start_pending_confirmation",group="stopped"),"Starting Worker – Waiting for confirmation")
+        error="worker_reconcile_required: Worker HTTP 503 (GET /api/capabilities)"
+        self.assertEqual(show(error),"Deploying")
+        self.assertEqual(show(error,group="running"),"Reconnecting – Worker temporarily unavailable")
+        self.assertIn("HTTP 503",show(error,since=900))
+        self.assertIn("timed out",show("start_confirmation_timed_out"))
+        self.assertIn("capacity",show("worker_capacity_mismatch"))
+        self.assertEqual(show("ready",group="running"),"Worker Ready – Waiting for jobs")
+
     def test_fixed_origin_read_only_status_and_no_secrets(self):
         cfg=GPUSettings(salad_organization="org",salad_project="proj",salad_container_group="clip-group")
         requests=[]
