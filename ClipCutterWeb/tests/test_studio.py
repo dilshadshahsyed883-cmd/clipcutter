@@ -71,6 +71,19 @@ class SimplifiedExtractorTests(unittest.TestCase):
         self.assertTrue(fixed_request(JobRequest.model_validate(p)).settings.include_audio)
 
 class LedgerTests(unittest.TestCase):
+    def test_batch_rename_persistence_and_isolation(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root=Path(tmp).resolve()
+            s=Store("owner",root);other=Store("other",root)
+            job=s.create(JobRequest.model_validate(request()));jid=job["id"]
+            self.assertEqual(s.rename_batch(jid,"  Custom batch  ")["batch_name"],"Custom batch")
+            with Store("owner",root).connect() as c:
+                self.assertEqual(c.execute("SELECT name FROM request_batch_names WHERE job_id=?",(jid,)).fetchone()[0],"Custom batch")
+            self.assertEqual(s.get(jid),job)
+            with self.assertRaises(HTTPException):other.rename_batch(jid,"Other")
+            with self.assertRaises(HTTPException):s.rename_batch(jid,"bad\nname")
+            self.assertIsNone(s.rename_batch(jid,"")["batch_name"])
+
     def test_persistence_and_verified_receipt(self):
         with tempfile.TemporaryDirectory() as tmp:
             root=Path(tmp).resolve()
@@ -131,6 +144,19 @@ class StudioWebTests(unittest.TestCase):
         self.assertEqual(response.status_code,200,response.text)
         self.assertFalse(self.client.get(API+"/extractor-defaults").json()["include_audio"])
         self.assertEqual(self.client.get(API+"/extractor-defaults").json()["cut_mode"],"smart")
+
+    def test_batch_rename_api(self):
+        csrf=self._signed_in()
+        job=self._post(API+"/requests",csrf,request()).json()
+        path=API+"/requests/"+job["id"]+"/batch-name"
+        headers={"X-CSRF-Token":csrf}
+        # Existing CSRF helper supplies the same headers used for POST.
+        self.assertEqual(self.client.patch(path,json={"name":"Renamed"},headers={"X-CSRF-Token":"invalid"}).status_code,403)
+        response=self.client.patch(path,json={"name":"Renamed"},headers=headers)
+        self.assertEqual(response.status_code,200,response.text)
+        self.assertEqual(self.client.get(API+"/requests?kind=extractor").json()["requests"][0]["batch_name"],"Renamed")
+        self.assertEqual(self.client.patch(path,json={"name":""},headers=headers).status_code,200)
+        self.assertIsNone(self.client.get(API+"/requests?kind=extractor").json()["requests"][0]["batch_name"])
 
     def test_admission_security_and_cancel(self):
         self.assertEqual(self.client.get(API+"/requests?kind=extractor").status_code,401)

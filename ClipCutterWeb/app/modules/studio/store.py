@@ -46,6 +46,7 @@ class Store:
                 kind TEXT NOT NULL, payload TEXT NOT NULL, state TEXT NOT NULL,
                 created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL,
                 progress REAL, message TEXT NOT NULL);
+            CREATE TABLE IF NOT EXISTS request_batch_names(job_id TEXT PRIMARY KEY REFERENCES requests(id),name TEXT NOT NULL);
             CREATE TABLE IF NOT EXISTS request_identities(job_id TEXT PRIMARY KEY REFERENCES requests(id),identity_id TEXT NOT NULL,label TEXT NOT NULL,slug TEXT NOT NULL);
             CREATE TABLE IF NOT EXISTS gpu_commands(job_id TEXT PRIMARY KEY REFERENCES requests(id), action TEXT NOT NULL);
             CREATE TABLE IF NOT EXISTS gpu_attempt_history(attempt_id TEXT PRIMARY KEY, job_id TEXT NOT NULL, phase TEXT NOT NULL, recorded_at INTEGER NOT NULL);
@@ -124,6 +125,21 @@ class Store:
 
     def get(self,jid):
         with self.connect() as c: return self.public(self.row(c,jid))
+
+    def rename_batch(self,jid,name):
+        if not isinstance(name,str) or len(name)>120 or any(ord(ch)<32 or ord(ch)==127 for ch in name):
+            raise HTTPException(422,"Invalid batch name")
+        name=name.strip()
+        with self.connect() as c:
+            c.execute("BEGIN IMMEDIATE")
+            row=self.row(c,jid)
+            if row["state"]=="deleted" or row["kind"]!="extractor":
+                raise HTTPException(404,"Batch not found")
+            if name:
+                c.execute("INSERT INTO request_batch_names VALUES(?,?) ON CONFLICT(job_id) DO UPDATE SET name=excluded.name",(jid,name))
+            else:
+                c.execute("DELETE FROM request_batch_names WHERE job_id=?",(jid,))
+        return {"id":jid,"batch_name":name or None}
 
     def request_key(self,jid):
         with self.connect() as c: return self.row(c,jid)["request_id"]

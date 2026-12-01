@@ -2,8 +2,9 @@
  const $=id=>document.getElementById(id), root=$("studio"), form=$("studio-form"), kind=root.dataset.kind;
  let csrf=null, key=null, lastPayload=null, saving=false, refreshing=false, selected=null, seq=0;
  const status=$("studio-status");
- const jobLabels=new Map();
+ const jobLabels=new Map(), latestJobs=new Map();
  function displayJobId(job){
+   if(job.batch_name)return job.batch_name;
    if(job.input?.source_kind==="youtube"){
      try{
        const source=new URL(job.input.source);
@@ -112,6 +113,31 @@
    $("reference-library-summary").textContent=selectedIdentity?selectedIdentity.images.length+" reference image"+(selectedIdentity.images.length===1?"":"s")+" · "+selectedIdentity.slug+"_###.mp4 naming":"";
    $("reference-delete").hidden=!selectedIdentity;
    $("reference-delete-confirm").hidden=$("reference-delete-cancel").hidden=true;
+ }
+ let renameTarget=null,renameBusy=false;
+ function openBatchRename(job){
+   job=latestJobs.get(job.id)||job;
+   renameTarget=job.id;
+   const dialog=$("batch-rename-dialog"),input=$("batch-rename-name");
+   input.value=job.batch_name||displayJobId(job);
+   $("batch-rename-note").textContent="Clear the name to restore the original video or request ID.";
+   dialog.showModal();input.focus();input.select();
+ }
+ if(kind==="extractor"){
+   const dialog=$("batch-rename-dialog"),form=$("batch-rename-form"),save=$("batch-rename-save"),cancel=$("batch-rename-cancel");
+   cancel.onclick=()=>{if(!renameBusy)dialog.close();};
+   dialog.addEventListener("cancel",e=>{if(renameBusy)e.preventDefault();});
+   form.addEventListener("submit",async e=>{
+     e.preventDefault();if(renameBusy||!renameTarget)return;
+     renameBusy=true;save.disabled=cancel.disabled=true;
+     try{
+       const data=await api("/requests/"+renameTarget+"/batch-name","PATCH",{name:$("batch-rename-name").value.trim()});
+       const job=latestJobs.get(renameTarget);
+       if(job){job.batch_name=data.batch_name;jobLabels.set(job.id,displayJobId(job));}
+       dialog.close();status.textContent="Batch name saved.";await refresh();
+     }catch(err){$("batch-rename-note").textContent=err.message;}
+     finally{renameBusy=false;save.disabled=cancel.disabled=false;}
+   });
  }
  function referenceBusy(busy){
    libraryBusy=busy;
@@ -367,7 +393,8 @@
        const json=put("a","Download JSON");json.className="studio-secondary studio-job-download";json.href="/api/v1/studio/requests/"+job.id+"/gpu-scan-json";json.title="Original GPU scan result (source timestamps)";
        const zip=button("Download ZIP",()=>downloadZip(job.id,true,zip));
        const remove=button("Delete",()=>deleteJob(job,remove,$("output-job-status")));remove.className="studio-danger";
-       actions.className="studio-actions studio-job-actions";actions.append(json,zip,remove);header.append(toggle,actions);card.append(header,body);
+       const rename=button("Rename",()=>openBatchRename(job));
+       actions.className="studio-actions studio-job-actions";actions.append(rename,json,zip,remove);header.append(toggle,actions);card.append(header,body);
        row={card,body,toggle,json,zip,remove};outputJobRows.set(job.id,row);
      }
      const label=(job.identity_name?job.identity_name+" · ":"Job ")+displayJobId(job)+" · "+(job.clip_count??0)+" clips"+(Number.isFinite(job.clip_duration_ms)?" · "+(job.clip_duration_ms/1000).toFixed(2)+" s":"");
@@ -401,7 +428,7 @@
  async function refresh(){
    if(refreshing||document.hidden)return;refreshing=true;
    try{const data=await api("/requests?kind="+kind),rows=$("request-rows");rows.replaceChildren();queueState(data.paused,data.requests);
-     jobLabels.clear();for(const job of data.requests)jobLabels.set(job.id,displayJobId(job));
+     jobLabels.clear();latestJobs.clear();for(const job of data.requests){jobLabels.set(job.id,displayJobId(job));latestJobs.set(job.id,job);}
      const complete=data.requests.filter(j=>j.state==="completed"&&!deleted.has(j.id));
      if(kind==="extractor")renderOutputJobs(complete);
      else{
@@ -422,7 +449,7 @@
          if(job.state!=="completed"&&job.message){const message=put("p",job.message);message.className="studio-note";info.append(message);}
          tr.append(info);
        }else{[job.id.slice(0,8),gpuUploading?(job.progress===100?"GPU input ready":"Uploading to GPU"):job.state.replaceAll("_"," "),job.progress===null?"—":job.progress+"%",job.message].forEach(t=>tr.append(put("td",t)));}
-       const actions=document.createElement(kind==="extractor"?"div":"td");if(kind==="extractor")actions.className="studio-actions studio-queue-job-actions";if(kind!=="extractor"||job.state==="completed")actions.append(button("Outputs",()=>showOutputs(job.id)));
+       const actions=document.createElement(kind==="extractor"?"div":"td");if(kind==="extractor"){actions.className="studio-actions studio-queue-job-actions";actions.append(button("Rename",()=>openBatchRename(job)));}if(kind!=="extractor"||job.state==="completed")actions.append(button("Outputs",()=>showOutputs(job.id)));
        if(kind==="extractor"&&job.state!=="completed")actions.append(put("span",job.settings?.gpu_clip_extraction===false?(job.settings.mode==="manual"?"VPS export":"GPU scan + VPS export"):(job.settings?.mode==="manual"?"GPU export":"GPU scan + export")));
        if(job.state==="batch_expanded")actions.append(button("Batch videos",()=>showBatch(job.id)));
        if(job.state==="review")actions.append(button("Review ranges",()=>showReview(job.id)));

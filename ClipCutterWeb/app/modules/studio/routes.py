@@ -6,7 +6,8 @@ from . import identity_library as lib, output_names as names
 from typing import Literal
 from app.auth import Principal,current_principal
 from app.modules.admin.security import require_csrf
-from .contracts import JobRequest
+from pydantic import Field
+from .contracts import JobRequest, Strict
 from .defaults import DefaultsStore, ExtractorPreferences, fixed_request
 from .store import Store
 from .intake import Bridge
@@ -85,9 +86,11 @@ def identity_request(data:lib.IdentityRequest,s:Store=Depends(store)):return lib
 def listing(kind:Literal["extractor","analyzer"],s:Store=Depends(store)):
     rows=s.list(kind)
     with s.connect() as c:
+        batch_names={r["job_id"]:r["name"] for r in c.execute("SELECT n.job_id,n.name FROM request_batch_names n JOIN requests r ON r.id=n.job_id WHERE r.owner=?",(s.owner,))}
         snapshots={r["job_id"]:dict(r) for r in c.execute("SELECT job_id,identity_id,label FROM request_identities")}
         scan_ids={r[0] for r in c.execute("SELECT job_id FROM gpu_scan_history")} if c.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='gpu_scan_history'").fetchone() else set()
     for row in rows:
+        row["batch_name"]=batch_names.get(row["id"])
         if row["id"] in snapshots:
             x=snapshots[row["id"]];row.update(identity_id=x["identity_id"],identity_name=x["label"])
     if kind=="extractor":
@@ -120,6 +123,13 @@ def performance_report(hours:Literal["1","24","168"]="24",s:Store=Depends(store)
 
 @router.get("/requests/{job}")
 def detail(job:str,s:Store=Depends(store)): return s.get(job)
+
+class BatchName(Strict):
+    name: str=Field(max_length=120)
+
+@router.patch("/requests/{job}/batch-name",dependencies=[Depends(require_csrf)])
+def rename_batch(job:str,value:BatchName,s:Store=Depends(store)):
+    return s.rename_batch(job,value.name)
 
 @router.post("/requests/{job}/cancel",dependencies=[Depends(require_csrf)])
 def cancel(job:str,s:Store=Depends(store)):

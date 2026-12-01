@@ -136,6 +136,16 @@ class StudioLayoutTests(unittest.TestCase):
         self.assertIn('name="dominant_face_ratio"',html)
         self.assertNotIn('name="dominant_face_ratio"',env.get_template("studio.html").render(page={"key":"extractor","title":"Extractor"}))
 
+    def test_batch_rename_controls(self):
+        env=Environment(loader=FileSystemLoader(ROOT/"app/templates"))
+        html=env.get_template("studio.html").render(page={"key":"extractor","title":"Clip Extractor"})
+        for name in ("batch-rename-dialog","batch-rename-name","batch-rename-save","batch-rename-cancel"):
+            self.assertIn('id="'+name+'"',html)
+        js=(ROOT/"app/static/studio.js").read_text()
+        self.assertEqual(js.count('button("Rename",()=>openBatchRename(job))'),2)
+        self.assertIn('if(job.batch_name)return job.batch_name;',js)
+        self.assertIn('"/batch-name","PATCH"',js)
+
     def test_youtube_batch_display_id(self):
         js=(ROOT/"app/static/studio.js").read_text()
         self.assertIn('job.input?.source_kind==="youtube"',js)
