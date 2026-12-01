@@ -19,6 +19,7 @@ from .performance import record_startup
 class LifecycleError(RuntimeError):pass
 
 START_CONFIRMATION_SECONDS=300
+MANUAL_OBSERVE_SECONDS=15
 
 class MutationRejected(LifecycleError):
     def __init__(self,status_code):
@@ -42,7 +43,7 @@ class SaladAPI:
     def mutate(self,action,i=None):
         if action not in ("start","stop","reallocate"):raise LifecycleError("Invalid action")
         suffix="/instances/"+str(UUID(i))+"/reallocate" if action=="reallocate" else "/"+action
-        res=self.client.post(SALAD_API+self.path+suffix,headers={"Salad-Api-Key":self.key,"Cache-Control":"no-cache"})
+        res=self.client.post(SALAD_API+self.path+suffix,headers={"Salad-Api-Key":self.key,"Accept":"application/json","Cache-Control":"no-cache"})
         if res.status_code not in (200,202,204):raise MutationRejected(res.status_code)
 
 def timestamp(s,now):
@@ -93,8 +94,11 @@ class Lifecycle:
             # Unknown phases conservatively block mutation.
             table=c.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='gpu_attempts'").fetchone()
             unresolved=bool(table and c.execute("SELECT 1 FROM gpu_attempts WHERE phase NOT LIKE 'vps_%' AND phase NOT IN ('acknowledged','review_ready','new','cancelled_clean','failed_clean') LIMIT 1").fetchone())
-        return {"intake":intake_pending,"eligible":eligible,
-            "busy":unresolved or any(s in ("processing","delivering") for s in states),
+            # Pre-submit upload reservations can recover on a replacement worker;
+            # submitted work and undelivered results still block cold starts.
+            hard_busy=bool(table and c.execute("SELECT 1 FROM gpu_attempts WHERE phase NOT LIKE 'vps_%' AND phase NOT IN ('acknowledged','review_ready','new','cancelled_clean','failed_clean','create_intent','staging') LIMIT 1").fetchone()) or any(s in ("processing","delivering") for s in states)
+        return {"intake":intake_pending,"eligible":eligible,"hard_busy":hard_busy,
+            "busy":unresolved or hard_busy,
             "empty":not eligible and all(s in ("completed","failed","cancelled","deleted","review","batch_expanded","ready") for s in states) and not unresolved}
     def _post(self,r,action,i=None):
         r.pop("mutation_error",None)
@@ -125,7 +129,11 @@ class Lifecycle:
             self.cfg.auto_start and not paused and work["eligible"] and not work["intake"])
         if self.confirmed_stopped and not wake:
             view=cached_status(self.store,self.api.path)
-            if view.get("status")=="stopped":
+            # Like Concat, Manual mode observes an externally started worker
+            # when verified work is waiting, but never starts it automatically.
+            manual_observe=(not self.cfg.auto_start and not paused and work["eligible"] and
+                            now>=r.get("last_group_poll",0)+MANUAL_OBSERVE_SECONDS)
+            if view.get("status")=="stopped" and not manual_observe:
                 reason=view.get("group_blocker")
                 if reason:return done(reason)
                 if paused or work["intake"]:return done("waiting_for_drive_or_reconciliation")
@@ -136,6 +144,7 @@ class Lifecycle:
         observed=time.time()
         try:
             group=self.api.group()
+            r["last_group_poll"]=now
             view=status_view(group,self.api.image)
             cache_status(self.store,self.api.path,view,observed)
             reason=group_blocker(group,self.api.image)
@@ -149,6 +158,7 @@ class Lifecycle:
             if state=="stopped":
                 # A fresh, valid stopped group with no pending change satisfies
                 # a manual Stop even if an earlier Start never reached ready.
+                r.update(accepted=False,progress=None,worker_counts={},pipeline_version=None,concurrency=1)
                 if r.get("stop_intent") or manual=="stop":
                     for key in ("stop_intent","start_intent","start_requested_at","mutation_error"):
                         r.pop(key,None)
@@ -164,11 +174,11 @@ class Lifecycle:
                     # Never repeat an ambiguous POST on a timer or service restart.
                     # Explicit Retry + fresh stopped/no pending change + ordinary
                     # admission gates are required before authorizing a new Start.
-                    if not (force and not paused and not work["intake"] and not work["busy"] and
+                    if not (force and (not paused or manual=="start") and not work["intake"] and not work["hard_busy"] and
                             (manual=="start" or (self.cfg.auto_start and work["eligible"]))):
                         return done("start_confirmation_timed_out")
                     r.pop("start_intent",None);r.pop("start_requested_at",None)
-                if paused or work["intake"] or work["busy"]:return done("waiting_for_drive_or_reconciliation")
+                if (paused and manual!="start") or work["intake"] or work["hard_busy"]:return done("waiting_for_drive_or_reconciliation")
                 if manual!="start" and not self.cfg.auto_start:return done("manual_mode")
                 if not work["eligible"] and manual!="start":return done("idle_stopped")
                 self.confirmed_stopped=False
@@ -176,7 +186,7 @@ class Lifecycle:
                 # Recheck ledger before mutating. Atomic cross-admission gate still required
                 # before enabling live scheduler.
                 latest=self._work()
-                if latest["intake"] or latest["busy"]:
+                if latest["intake"] or latest["hard_busy"]:
                     r.pop("start_intent",None);r.pop("start_requested_at",None);return done("waiting_for_drive_or_reconciliation")
                 return self._post(r,"start")
             if state not in ("running","deploying"):return done("waiting_for_group")
@@ -185,12 +195,20 @@ class Lifecycle:
             if not isinstance(instances,list):return done("waiting_for_instance")
             cache_status(self.store,self.api.path,status_view(group,self.api.image,instances),observed)
             if len(instances)!=1:return done("waiting_for_instance")
-            inst=instances[0];ident=identity(inst);updated=timestamp(inst["update_time"],now)
+            inst=instances[0];ident=identity(inst)
             if ident!=r.get("instance"):
-                r.update(instance=ident,latest_update=None,download_transition=None,accepted=False,progress=None)
-            if r.get("latest_update") is not None and updated<r["latest_update"]:return done("stale_instance_response")
-            r["latest_update"]=updated
-            stage=inst.get("state")
+                r.update(instance=ident,latest_update=None,download_transition=None,download_since=None,accepted=False,progress=None)
+            stage=str(inst.get("state") or "").lower()
+            # Concat treats update_time as a transition timestamp, not a health
+            # sample. Ready/creating observations do not require a usable stamp;
+            # reallocation always does, and a valid regressing stamp is rejected.
+            try:updated=timestamp(inst.get("update_time"),now)
+            except (ValueError,TypeError,AttributeError,OverflowError):updated=None
+            if updated is not None:
+                if r.get("latest_update") is not None and updated<r["latest_update"]:return done("stale_instance_response")
+                r["latest_update"]=updated
+            if stage=="creating" or inst.get("ready") is True:
+                r.update(accepted=True,progress=100)
             if stage=="running" and inst.get("ready") is True:
                 caps=self.worker.capabilities() # authenticated worker source identity + protocol + health
                 record_startup(self.store,caps,now,r.get("start_requested_at") if r.get("start_intent") else None)
@@ -213,9 +231,11 @@ class Lifecycle:
                     return self._post(r,"stop")
                 if paused:return done("ready_dispatch_blocked")
                 return done("ready")
+            if stage=="creating":return done("health_check_passed")
             if stage!="downloading":
-                r.update(download_transition=None,accepted=False,progress=None)
-                return done("waiting_for_"+str(stage) if stage in ("allocating","creating","stopping") else "instance_uncertain")
+                r.update(download_transition=None,download_since=None,accepted=False,progress=None)
+                return done("waiting_for_"+str(stage) if stage in ("allocating","stopping") else "instance_uncertain")
+            if updated is None:return done("download_timestamp_unavailable")
             transition=inst["update_time"]
             if transition!=r.get("download_transition"):
                 r.update(download_transition=transition,download_since=updated,accepted=False)
@@ -236,7 +256,7 @@ class Lifecycle:
                 r["attempts"]=0;r.pop("retry_after",None)
             fresh=self.api.instance(inst["id"])
             if (identity(fresh)!=ident or fresh.get("update_time")!=transition or
-                fresh.get("state")!="downloading" or fresh.get("ready") is not False):
+                str(fresh.get("state") or "").lower()!="downloading" or fresh.get("ready") is not False):
                 return done("instance_changed_rechecking")
             confirmed=image_pull_percent(fresh.get("pulling_progress"));r["progress"]=confirmed
             if confirmed is None:return done("download_progress_unavailable")
