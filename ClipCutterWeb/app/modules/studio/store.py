@@ -53,6 +53,9 @@ class Store:
             CREATE TABLE IF NOT EXISTS gpu_performance(attempt_id TEXT PRIMARY KEY, job_id TEXT NOT NULL,
                 action TEXT NOT NULL, state TEXT NOT NULL, timing TEXT NOT NULL, observed_at INTEGER NOT NULL,
                 parallel_limit INTEGER);
+            CREATE TABLE IF NOT EXISTS completed_output_delete(
+                job_id TEXT PRIMARY KEY REFERENCES requests(id),attempt_id TEXT NOT NULL,
+                purged_at INTEGER,retry_after INTEGER NOT NULL DEFAULT 0);
             CREATE TABLE IF NOT EXISTS completed_input_cleanup(
                 job_id TEXT PRIMARY KEY REFERENCES requests(id),attempt_id TEXT NOT NULL,
                 cleaned_at INTEGER,retry_after INTEGER NOT NULL DEFAULT 0);

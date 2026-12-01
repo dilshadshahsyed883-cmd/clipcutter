@@ -166,3 +166,8 @@
 #studio .studio-job-diagnostics summary:focus-visible{outline:2px solid #4f46e5;outline-offset:3px}
 #studio .studio-job-diagnostics pre{box-sizing:border-box;white-space:pre-wrap;overflow-wrap:anywhere;max-width:100%;margin:8px 0 0;padding:10px 12px;border:1px solid #e2e8f0;border-radius:7px;background:#f8fafc;color:#475569;font-size:12px;line-height:1.6}
 
+
+#studio .studio-bulk-heading h2{margin:0}
+#studio .studio-bulk-heading{margin-bottom:8px}
+#studio #output-bulk-dialog .studio-check{margin:10px 0}
+#studio #output-bulk-layout[hidden]{display:none!important}

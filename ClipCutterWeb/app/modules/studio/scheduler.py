@@ -15,6 +15,7 @@ from .eligibility import blocker
 from .vps_export import local_row
 from .review import auto_review_pending,approve_automatically
 from .completed_cleanup import pending as pending_cleanup,cleanup as cleanup_completed
+from .bulk_outputs import pending_delete,purge_deleted
 
 def authorized(store,cfg=None):
     return (os.environ.get("CLIPCUTTER_SCHEDULER_ENABLED")=="1" and
@@ -238,9 +239,11 @@ class Scheduler:
                     occupied.add(jid)
             # Acknowledged clip cleanup is local, including after a restart.
             if "cleanup" not in self.flights:
-                jid=pending_cleanup(self.store)
+                jid=pending_delete(self.store)
+                task=purge_deleted if jid else cleanup_completed
+                if not jid:jid=pending_cleanup(self.store)
                 if jid and jid not in occupied:
-                    self.flights["cleanup"]=(jid,self.pool.submit(cleanup_completed,self.store,jid))
+                    self.flights["cleanup"]=(jid,self.pool.submit(task,self.store,jid))
                     occupied.add(jid)
             status=("worker_capacity_mismatch" if state in ("ready","worker_busy") and not supported else
                     "worker_unknown_remote_work" if admit and not matched else state)

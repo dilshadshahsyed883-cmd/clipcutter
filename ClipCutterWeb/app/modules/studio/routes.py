@@ -2,7 +2,7 @@ from fastapi import APIRouter, Depends, HTTPException, File, Form, UploadFile
 from fastapi.responses import FileResponse, PlainTextResponse, JSONResponse, Response
 from .performance import report
 from starlette.background import BackgroundTask
-from . import identity_library as lib, output_names as names
+from . import identity_library as lib, output_names as names, bulk_outputs as bulk
 from typing import Literal
 from app.auth import Principal,current_principal
 from app.modules.admin.security import require_csrf
@@ -168,6 +168,19 @@ def approve_review(job:str,value:Approval,s:Store=Depends(store)): return approv
 @router.post("/requests/{job}/persons/{person}/extract",dependencies=[Depends(require_csrf)],status_code=201)
 def extract_person(job:str,person:str,data:PersonExtraction,s:Store=Depends(store)):
     return queue_person(s,job,person,data)
+
+@router.get("/outputs/bulk")
+def bulk_summary(s:Store=Depends(store)):return bulk.summary(s)
+
+@router.get("/outputs/bulk/zip")
+def bulk_zip(layout:Literal["single","separate"]="single",s:Store=Depends(store)):
+    path=bulk.make_all_zip(s,layout)
+    return FileResponse(path,media_type="application/zip",filename="all-clips-"+layout+".zip",
+        headers={"Cache-Control":"private, no-store","X-Content-Type-Options":"nosniff"},
+        background=BackgroundTask(path.unlink,missing_ok=True))
+
+@router.post("/outputs/bulk/delete",dependencies=[Depends(require_csrf)])
+def bulk_delete(data:bulk.DeleteAll,s:Store=Depends(store)):return bulk.delete_all(s,data)
 
 @router.get("/requests/{job}/outputs")
 def outputs(job:str,s:Store=Depends(store)): return names.visible(s,job)

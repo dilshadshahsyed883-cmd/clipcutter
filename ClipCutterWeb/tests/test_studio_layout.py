@@ -99,6 +99,18 @@ class StudioLayoutTests(unittest.TestCase):
         self.assertNotIn('library_action:"import"',(ROOT/"app/static/studio.js").read_text())
         self.assertNotIn('id="identity-dialog"',env.get_template("studio.html").render(page={"key":"analyzer","title":"Person Analyzer"}))
 
+    def test_bulk_output_controls(self):
+        env=Environment(loader=FileSystemLoader(ROOT/"app/templates"))
+        html=env.get_template("studio.html").render(page={"key":"extractor","title":"Clip Extractor"})
+        for control in ("output-download-all","output-delete-all","output-bulk-dialog","output-bulk-submit"):
+            self.assertIn('id="'+control+'"',html)
+            self.assertNotIn('id="'+control+'"',env.get_template("studio.html").render(page={"key":"analyzer","title":"Analyzer"}))
+        self.assertIn('value="single"',html)
+        self.assertIn('value="separate"',html)
+        js=(ROOT/"app/static/studio.js").read_text()
+        self.assertIn("/outputs/bulk/zip?layout=",js)
+        self.assertIn('confirmation:"delete_all"',js)
+
     def test_completed_jobs_expand_inline(self):
         env=Environment(loader=FileSystemLoader(ROOT/"app/templates"))
         html=env.get_template("studio.html").render(page={"key":"extractor","title":"Clip Extractor"})

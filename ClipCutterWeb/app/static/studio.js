@@ -376,8 +376,58 @@
    row.body.append($("output-job-detail"));
    return true;
  }
+ let bulkMode=null,bulkSnapshot=null,bulkBusy=false,bulkSeq=0;
+ if(kind==="extractor"){
+   const dialog=$("output-bulk-dialog"),note=$("output-bulk-note"),submit=$("output-bulk-submit"),cancel=$("output-bulk-cancel");
+   async function openBulk(mode){
+     if(bulkBusy)return;
+     const sequence=++bulkSeq;bulkMode=mode;bulkSnapshot=null;
+     $("output-bulk-title").textContent=mode==="download"?"Download All Outputs":"Delete All Outputs";
+     $("output-bulk-layout").hidden=mode!=="download";
+     submit.textContent=mode==="download"?"Download":"Delete All";
+     submit.className=mode==="delete"?"studio-danger":"";
+     submit.disabled=true;note.textContent="Checking completed outputs…";dialog.showModal();
+     try{
+       const summary=await api("/outputs/bulk");
+       if(sequence!==bulkSeq||!dialog.open)return;
+       bulkSnapshot=summary;
+       if(mode==="download"){
+         note.textContent=summary.clips+" clips across "+summary.jobs+" completed jobs. Choose a ZIP layout.";
+         submit.disabled=!summary.clips;
+       }else{
+         note.textContent="Permanently delete "+summary.delete_jobs+" completed jobs and their local clips? Active jobs, saved references and cloud originals are unchanged."+(summary.held_jobs?" "+summary.held_jobs+" completed jobs still awaiting acknowledgement will be retained.":"");
+         submit.disabled=!summary.delete_jobs;
+       }
+     }catch(e){if(sequence===bulkSeq)note.textContent=e.message;}
+   }
+   $("output-download-all").onclick=()=>openBulk("download");
+   $("output-delete-all").onclick=()=>openBulk("delete");
+   cancel.onclick=()=>{if(!bulkBusy){++bulkSeq;dialog.close();}};
+   dialog.addEventListener("cancel",e=>{if(bulkBusy)e.preventDefault();else ++bulkSeq;});
+   $("output-bulk-form").addEventListener("submit",async e=>{
+     e.preventDefault();if(bulkBusy||!bulkSnapshot||submit.disabled)return;
+     if(bulkMode==="download"){
+       const layout=new FormData(e.currentTarget).get("zip_layout");
+       const a=put("a","Download");a.href="/api/v1/studio/outputs/bulk/zip?layout="+encodeURIComponent(layout);
+       a.download="all-clips-"+layout+".zip";document.body.append(a);a.click();a.remove();
+       $("output-job-status").textContent="Complete ZIP requested. Check browser downloads.";dialog.close();return;
+     }
+     bulkBusy=true;submit.disabled=true;cancel.disabled=true;
+     try{
+       const result=await api("/outputs/bulk/delete","POST",{confirmation:"delete_all",snapshot:bulkSnapshot.snapshot});
+       for(const id of result.deleted_ids)deleted.add(id);
+       if(selected&&deleted.has(selected))collapseOutputJob();
+       renderOutputJobs([...latestJobs.values()].filter(j=>j.state==="completed"&&!deleted.has(j.id)));
+       $("output-job-status").textContent=result.deleted_ids.length+" completed jobs removed. VPS storage cleanup queued."+(result.held_jobs?" "+result.held_jobs+" awaiting acknowledgement retained.":"");
+       dialog.close();await refresh();
+     }catch(err){note.textContent=err.message+" Close and reopen to check the latest outputs.";}
+     finally{bulkBusy=false;cancel.disabled=false;}
+   });
+ }
  function renderOutputJobs(jobs){
    const root=$("output-jobs"),ids=new Set(jobs.map(j=>j.id));
+   $("output-download-all").disabled=false;
+   $("output-delete-all").disabled=false;
    if(selected&&!ids.has(selected))collapseOutputJob();
    for(const [id,row] of outputJobRows)if(!ids.has(id)){row.card.remove();outputJobRows.delete(id);}
    const empty=$("output-jobs-empty");
