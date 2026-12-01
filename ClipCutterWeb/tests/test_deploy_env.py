@@ -34,6 +34,15 @@ class DeployEnvTests(unittest.TestCase):
         self.assertEqual(check_env.validate(self.base),18874)
         self.assertEqual(check_env.validate(self.base|self.gpu),18874)
 
+
+    def test_fresh_clipcutter_group_names(self):
+        prefix="/organizations/voice-generation/projects/default/containers/"
+        for name in ("clipcutter-gpu","clipcutter-gpu-fresh","clipcutter-gpu-duplicate"):
+            self.assertEqual(check_env.validate(self.base|self.gpu|{"CLIPCUTTER_APPROVED_SALAD_GROUP":prefix+name}),18874)
+        for name in ("concat-test-v1","clipcutter-gpufresh","clipcutter-gpu-","clipcutter-gpu--fresh","clipcutter-gpu-"+("a"*60)):
+            with self.subTest(name=name),self.assertRaises(SystemExit):
+                check_env.validate(self.base|self.gpu|{"CLIPCUTTER_APPROVED_SALAD_GROUP":prefix+name})
+
     def test_rotation_without_legacy_pins(self):
         values=self.base|self.gpu
         del values["CLIPCUTTER_APPROVED_GPU_IMAGE"]

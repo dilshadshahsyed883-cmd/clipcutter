@@ -25,6 +25,24 @@ class SchedulerControlTests(unittest.TestCase):
         self.assertFalse(policy_only_change(self.cfg,self.cfg.model_copy(update={"worker_gateway":"https://other.salad.cloud"})))
         self.assertTrue(policy_only_change(self.cfg,self.cfg.model_copy(update={"parallel":2})))
 
+
+    def test_approved_fresh_group_retains_exact_destination_gates(self):
+        fresh=self.cfg.model_copy(update={"salad_container_group":"clipcutter-gpu-fresh",
+                                         "worker_gateway":"https://fresh.salad.cloud"})
+        env={"CLIPCUTTER_SCHEDULER_ENABLED":"1","CLIPCUTTER_LIFECYCLE_ENABLED":"1",
+             "CLIPCUTTER_APPROVED_OWNER":"owner",
+             "CLIPCUTTER_APPROVED_SALAD_GROUP":"/organizations/voice-generation/projects/default/containers/clipcutter-gpu-fresh",
+             "CLIPCUTTER_APPROVED_WORKER_GATEWAY":"https://fresh.salad.cloud"}
+        with patch.dict(os.environ,env,clear=True):
+            self.assertTrue(authorized(self.store,fresh))
+            self.assertFalse(authorized(self.store,self.cfg))
+            self.assertFalse(authorized(self.store,fresh.model_copy(update={"worker_gateway":"https://other.salad.cloud"})))
+            self.assertFalse(authorized(self.store,fresh.model_copy(update={"salad_container_group":"clipcutter-gpu-other"})))
+            with patch.dict(os.environ,{"CLIPCUTTER_APPROVED_OWNER":"other"}):
+                self.assertFalse(authorized(self.store,fresh))
+            with patch.dict(os.environ,{"CLIPCUTTER_APPROVED_SALAD_GROUP":"/organizations/voice-generation/projects/default/containers/concat-test-v1"}):
+                self.assertFalse(authorized(self.store,fresh.model_copy(update={"salad_container_group":"concat-test-v1"})))
+
     def test_default_gate(self):
         with patch.dict(os.environ,{},clear=True):
             self.assertFalse(authorized(self.store,self.cfg))

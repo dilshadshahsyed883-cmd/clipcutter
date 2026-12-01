@@ -53,7 +53,7 @@ def validate(values):
         if values["CLIPCUTTER_APPROVED_OWNER"].casefold() != values["CLIPCUTTER_ADMIN_USERNAME"].casefold():
             raise SystemExit("GPU owner must match configured admin")
         slug = r"[a-z][a-z0-9-]{0,61}[a-z0-9]"
-        if not re.fullmatch(r"/organizations/"+slug+r"/projects/"+slug+r"/containers/clipcutter-gpu", values["CLIPCUTTER_APPROVED_SALAD_GROUP"]):
+        if not re.fullmatch(r"/organizations/"+slug+r"/projects/"+slug+r"/containers/(?=[a-z0-9-]{2,63}$)clipcutter-gpu(?:-[a-z0-9]+(?:-[a-z0-9]+)*)?", values["CLIPCUTTER_APPROVED_SALAD_GROUP"]):
             raise SystemExit("Invalid approved ClipCutter group")
         gateway = values["CLIPCUTTER_APPROVED_WORKER_GATEWAY"]
         try:
