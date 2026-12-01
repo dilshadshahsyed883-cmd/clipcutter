@@ -172,6 +172,8 @@ class StudioLayoutTests(unittest.TestCase):
         self.assertIn("<th>Progress</th>",other)
         js=(ROOT/"app/static/studio.js").read_text()
         self.assertIn('gpuAPI("/status/cached")',js)
+        self.assertIn('textContent=queueGroup==="deploying"?"Deploying":queueConfig?',js)
+        self.assertIn('job.message.startsWith("Waiting for GPU:")?"Deploying":job.message',js)
         self.assertNotIn('gpuAPI("/actions/start","POST")',js)
         self.assertNotIn('queue-start',js)
         self.assertIn('queueCommand("pause")',js)
