@@ -103,6 +103,32 @@ class ReviewTests(unittest.TestCase):
         result=report(self.store,24)
         self.assertIn("vps_export | completed",result)
         self.assertIn("VPS delivery and verification:",result)
+        from app.modules.studio.completed_cleanup import pending,cleanup
+        from app.modules.studio.review import original_scan
+        from app.modules.studio.output_names import make_zip
+        scan_json=original_scan(self.store,self.jid)
+        attempt=self.d._row(self.jid)["attempt_id"]
+        scratch=self.store.root/"vps-export"/attempt
+        partial=safe_dir(self.store.root/"delivery-parts"/self.jid)
+        (partial/"temporary").write_bytes(b"temp")
+        shared=safe_dir(self.store.root/"identity-library")
+        (shared/"saved.jpg").write_bytes(REF)
+        # Restart recovery discovers completed jobs even without a live GPU.
+        restarted=Store("owner",self.store.root.parent.parent)
+        self.assertEqual(pending(restarted),self.jid)
+        self.assertTrue(cleanup(restarted,self.jid))
+        self.assertFalse(self.root.exists())
+        self.assertFalse(scratch.exists())
+        self.assertFalse(partial.exists())
+        self.assertEqual((shared/"saved.jpg").read_bytes(),REF)
+        self.assertEqual(original_scan(restarted,self.jid),scan_json)
+        self.assertEqual(restarted.output_path(self.jid,"clip_001.mp4")[0].read_bytes(),VIDEO)
+        with patch("app.modules.studio.output_names.RESERVE",0):
+            zip_path=make_zip(restarted,self.jid,["clip_001.mp4"])
+        with __import__("zipfile").ZipFile(zip_path) as z:
+            self.assertEqual(z.read(z.namelist()[0]),VIDEO)
+        self.assertIsNone(pending(restarted))
+        self.assertFalse(cleanup(restarted,self.jid))
 
     def enable_auto(self):
         with self.store.connect() as c:
@@ -144,6 +170,28 @@ class ReviewTests(unittest.TestCase):
         self.assertEqual(approve_automatically(self.store,self.jid),"review_ready")
         self.assertIn("manual review",self.store.get(self.jid)["message"])
         self.assertFalse((self.root/"approved-review.json").exists())
+
+    def test_cleanup_holds_review_and_unacknowledged_or_damaged_output(self):
+        from app.modules.studio.completed_cleanup import pending,cleanup
+        self.enable_auto();self.scan()
+        self.assertIsNone(pending(self.store))
+        self.assertFalse(cleanup(self.store,self.jid))
+        self.assertTrue(self.root.exists())
+        approve(self.store,self.jid,self.approval())
+        self.assertFalse(cleanup(self.store,self.jid))
+        self.store.transition(self.jid,"ready","processing","processing")
+        self.store.transition(self.jid,"processing","delivering","delivering")
+        target=safe_dir(self.store.root/"outputs"/self.jid)/"clip_001.mp4"
+        target.write_bytes(VIDEO)
+        self.store.publish_verified_outputs(self.jid,[{"name":target.name,"size":len(VIDEO),"sha256":sha(VIDEO),"media_type":"video/mp4"}])
+        self.assertIsNone(pending(self.store))
+        self.assertFalse(cleanup(self.store,self.jid))
+        self.d._phase(self.jid,"acknowledged")
+        target.write_bytes(b"x"*len(VIDEO))
+        self.assertEqual(pending(self.store),self.jid)
+        self.assertFalse(cleanup(self.store,self.jid))
+        self.assertTrue(self.root.exists())
+        self.assertIsNone(pending(self.store))  # bounded retry, not a tight loop
 
     def test_range_and_changed_input_rejected(self):
         self.scan()

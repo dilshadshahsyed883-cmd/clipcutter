@@ -14,6 +14,7 @@ from .lifecycle import Lifecycle,SaladAPI,LifecycleError
 from .eligibility import blocker
 from .vps_export import local_row
 from .review import auto_review_pending,approve_automatically
+from .completed_cleanup import pending as pending_cleanup,cleanup as cleanup_completed
 
 def authorized(store,cfg=None):
     return (os.environ.get("CLIPCUTTER_SCHEDULER_ENABLED")=="1" and
@@ -94,7 +95,7 @@ class Scheduler:
         self.store=store;self.cfg=cfg;self.api=api;self.worker=worker
         self.dispatch=Dispatcher(store,worker);self.lifecycle=Lifecycle(store,cfg,api,worker)
         self.control=Control(store)
-        self.pool=ThreadPoolExecutor(max_workers=5,thread_name_prefix="studio-lane")
+        self.pool=ThreadPoolExecutor(max_workers=6,thread_name_prefix="studio-lane")
         self.flights={};self.cursor=0;self.closing=False
         self.preloaded={};self.preload_instance=None
         self.last_error=None;self.last_error_until=0
@@ -197,10 +198,10 @@ class Scheduler:
                 occupied.add(cpu["id"])
             # One download lane, one polling/control lane, one upload/start lane.
             # A legacy worker remains serial; existing jobs still reconcile while paused.
-            if remote_ready and (pipeline or not self.flights):
+            if remote_ready and (pipeline or not any(lane!="cleanup" for lane in self.flights)):
                 delivery=next((x for x in active if x["phase"] in output_phases and available(x)),None)
                 launch("delivery",delivery)
-            if remote_ready and (pipeline or not self.flights):
+            if remote_ready and (pipeline or not any(lane!="cleanup" for lane in self.flights)):
                 observe=[x for x in rows if available(x) and (x["command"] or x["phase"] in observe_phases|{"failed","cancelled"})]
                 if observe:
                     commands=[x for x in observe if x["command"]]
@@ -208,7 +209,7 @@ class Scheduler:
                     item=candidates[self.cursor%len(candidates)]
                     self.cursor+=1
                     launch("observe",item,observe=True)
-            if remote_ready and (pipeline or not self.flights):
+            if remote_ready and (pipeline or not any(lane!="cleanup" for lane in self.flights)):
                 staged=[x for x in active if x["phase"] in upload_phases and not x["command"]]
                 renders=counts.get("active_renders")
                 slot_free=type(renders) is int and 0<=renders<limit
@@ -235,10 +236,16 @@ class Scheduler:
                     jid=candidate["id"]
                     self.flights["approval"]=(jid,self.pool.submit(approve_automatically,self.store,jid))
                     occupied.add(jid)
+            # Acknowledged clip cleanup is local, including after a restart.
+            if "cleanup" not in self.flights:
+                jid=pending_cleanup(self.store)
+                if jid and jid not in occupied:
+                    self.flights["cleanup"]=(jid,self.pool.submit(cleanup_completed,self.store,jid))
+                    occupied.add(jid)
             status=("worker_capacity_mismatch" if state in ("ready","worker_busy") and not supported else
                     "worker_unknown_remote_work" if admit and not matched else state)
             if remote_ready and self.last_error and time.monotonic()<self.last_error_until:status=self.last_error
-            elif remote_ready and any(lane not in ("vps","approval") for lane in self.flights):status="pipeline_active" if pipeline else "dispatch_active"
+            elif remote_ready and any(lane not in ("vps","approval","cleanup") for lane in self.flights):status="pipeline_active" if pipeline else "dispatch_active"
             self.control.mark(status,clear)
             for row in rows:
                 if row["state"]!="ready" or row["phase"] not in (None,"new") or row["id"] in occupied:continue

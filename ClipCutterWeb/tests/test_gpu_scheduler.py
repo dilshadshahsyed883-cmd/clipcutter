@@ -126,6 +126,14 @@ class PipelineLaneTests(unittest.TestCase):
                 self.assertFalse(s._may_start(2))
             finally:self.release.set()
 
+    def test_completed_cleanup_runs_without_gpu_readiness(self):
+        s=self.scheduler
+        with patch.object(s,"_jobs",return_value=[]),patch.object(s.lifecycle,"tick",return_value="stopped"),patch.object(s.lifecycle,"snapshot",return_value=self.record),patch("app.modules.studio.scheduler.pending_cleanup",return_value=self.rows[0]["id"]),patch("app.modules.studio.scheduler.cleanup_completed",return_value=True) as clean:
+            s.tick()
+            self.assertIn("cleanup",s.flights)
+            s.flights["cleanup"][1].result(timeout=2)
+            clean.assert_called_once_with(self.store,self.rows[0]["id"])
+
     def test_deploying_worker_holds_remote_attempts_until_ready(self):
         s=self.scheduler
         self.rows[2]["phase"]="create_intent"

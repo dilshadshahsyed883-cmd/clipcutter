@@ -178,6 +178,7 @@ class StudioLayoutTests(unittest.TestCase):
         self.assertIn("jobs.slice(start,start+QUEUE_PAGE_SIZE)",js)
         self.assertIn("queuePage=page.page",js)
         self.assertIn("renderQueueRows(data.requests)",js)
+        self.assertIn('kind!=="extractor"||item.state!=="completed"',js)
         self.assertIn("refreshQueueWorker(data.paused,data.requests)",js)
         self.assertIn("renderOutputJobs(complete)",js)
 

@@ -443,7 +443,7 @@
  function renderQueueRows(jobs){
    const rows=$("request-rows");
    rows.replaceChildren();
-   const ordered=orderedQueueJobs(jobs).filter(item=>!deleted.has(item.id));
+   const ordered=orderedQueueJobs(jobs).filter(item=>!deleted.has(item.id)&&(kind!=="extractor"||item.state!=="completed"));
    let visible=ordered;
    if(kind==="extractor"){
      const page=queuePageWindow(ordered,queuePage);queuePage=page.page;visible=page.items;
