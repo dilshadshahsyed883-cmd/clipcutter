@@ -9,7 +9,7 @@ from pydantic import ValidationError
 from app.main import create_app
 from app.modules.studio.contracts import JobRequest
 from app.modules.studio.store import Store
-from app.modules.studio.defaults import DefaultsStore, ExtractorDefaults, fixed_request
+from app.modules.studio.defaults import DefaultsStore, ExtractorDefaults, ExtractorPreferences, PreferencesStore, fixed_request
 import test_admin_security
 
 FILE="https://drive.google.com/file/d/abcdef123456789/view"
@@ -52,6 +52,20 @@ class SimplifiedExtractorTests(unittest.TestCase):
             owner.save(ExtractorDefaults())
             self.assertEqual(owner.get(),ExtractorDefaults())
             with self.assertRaises(ValidationError):ExtractorDefaults(output_folder=FILE)
+
+    def test_owner_cut_audio_preferences(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root=Path(tmp).resolve()
+            owner=Store("owner",root)
+            preferences=PreferencesStore(owner)
+            self.assertEqual(preferences.get(),ExtractorPreferences(cut_mode="copy",include_audio=True))
+            changed=ExtractorPreferences(cut_mode="smart",include_audio=False)
+            preferences.save(changed)
+            self.assertEqual(PreferencesStore(Store("owner",root)).get(),changed)
+            self.assertEqual(PreferencesStore(Store("another",root)).get(),ExtractorPreferences())
+            DefaultsStore(owner).save(ExtractorDefaults())
+            self.assertEqual(preferences.get(),changed)
+            with self.assertRaises(ValidationError):ExtractorPreferences(cut_mode="invalid")
 
     def test_fixed_settings_and_youtube_exception(self):
         p=request()
