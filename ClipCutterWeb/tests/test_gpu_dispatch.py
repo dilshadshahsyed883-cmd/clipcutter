@@ -260,6 +260,74 @@ class DispatchTests(unittest.TestCase):
         with self.assertRaises(RemoteError):self.dispatch.tick(self.jid)
         self.assertEqual(self.client.creates,1)
         self.assertEqual(self.store.get(self.jid)["state"],"ready")
+    def test_confirmed_missing_create_recovers_same_id_and_verified_input(self):
+        self.client.fail_create=True
+        with self.assertRaises(DispatchError):self.dispatch.tick(self.jid)
+        old=self.dispatch._row(self.jid)["attempt_id"]
+        self.client.remote=None;self.client.fail_create=False
+        caps={"active_renders":0,"source_sha":self.client.expected_sha,"boot_id":"a"*32}
+        with patch.object(self.client,"capabilities",return_value=caps):
+            with patch.object(self.client,"status",side_effect=RemoteError(404,missing_attempt=True)):
+                self.assertEqual(self.dispatch.tick(self.jid,allow_start=False),"recovery_queued")
+            self.assertEqual(self.dispatch._row(self.jid)["phase"],"new")
+            self.assertEqual(self.dispatch._row(self.jid)["attempt_id"],old)
+            self.assertEqual(self.client.creates,1)
+            self.assertEqual(self.dispatch.tick(self.jid,allow_start=False),"paused")
+            self.assertEqual(self.dispatch.tick(self.jid),"staging")
+        self.assertEqual(self.client.creates,2)
+        self.assertEqual(self.client.starts,0)
+        self.assertTrue((self.store.root/"inputs"/self.jid/"source-0001.mp4").is_file())
+
+    def test_confirmed_missing_cancelled_staging_releases_slot(self):
+        self.dispatch.tick(self.jid)
+        self.store.gpu_command(self.jid,"cancel")
+        caps={"active_renders":0,"source_sha":self.client.expected_sha,"boot_id":"a"*32}
+        with patch.object(self.client,"capabilities",return_value=caps),patch.object(self.client,"status",side_effect=RemoteError(404,missing_attempt=True)):
+            self.assertEqual(self.dispatch.tick(self.jid,allow_start=False,observe_only=True),"cancelled_clean")
+        self.assertEqual(self.store.get(self.jid)["state"],"cancelled")
+        self.assertIsNone(self.dispatch.command(self.jid))
+        self.assertEqual(self.client.starts,0)
+        self.assertTrue((self.store.root/"inputs"/self.jid/"source-0001.mp4").is_file())
+
+    def test_missing_submitted_job_keeps_reconciliation_guard(self):
+        self.dispatch.tick(self.jid);self.dispatch.tick(self.jid)
+        with patch.object(self.client,"status",side_effect=RemoteError(404,missing_attempt=True)):
+            with self.assertRaises(RemoteError):self.dispatch.tick(self.jid)
+        self.assertEqual(self.dispatch._row(self.jid)["phase"],"processing")
+        self.assertEqual(self.client.creates,1)
+
+    def test_missing_upload_rejects_changed_worker_boot(self):
+        self.dispatch.tick(self.jid)
+        base={"active_renders":0,"source_sha":self.client.expected_sha}
+        with patch.object(self.client,"capabilities",side_effect=[{**base,"boot_id":"a"*32},{**base,"boot_id":"b"*32}]),patch.object(self.client,"status",side_effect=RemoteError(404,missing_attempt=True)):
+            with self.assertRaisesRegex(DispatchError,"identity changed"):self.dispatch.tick(self.jid)
+        self.assertEqual(self.dispatch._row(self.jid)["phase"],"staging")
+        self.assertEqual(self.client.creates,1)
+
+    def test_missing_upload_rejects_changed_verified_file(self):
+        self.dispatch.tick(self.jid)
+        (self.store.root/"inputs"/self.jid/"source-0001.mp4").write_bytes(b"x"*len(VIDEO))
+        caps={"active_renders":0,"source_sha":self.client.expected_sha,"boot_id":"a"*32}
+        with patch.object(self.client,"capabilities",return_value=caps),patch.object(self.client,"status",side_effect=RemoteError(404,missing_attempt=True)):
+            with self.assertRaisesRegex(DispatchError,"Verified inputs changed"):self.dispatch.tick(self.jid)
+        self.assertEqual(self.dispatch._row(self.jid)["phase"],"staging")
+
+    def test_worker_only_marks_exact_job_status_404_as_missing(self):
+        import httpx
+        attempt="a"*32
+        def handler(req):
+            if req.method=="GET" and req.url.path=="/api/jobs/"+attempt:
+                return httpx.Response(404,json={"error":"Attempt not found"})
+            return httpx.Response(404,json={"error":"not_found"})
+        worker=WorkerClient("https://example.salad.cloud","x"*32,"y"*32,"1"*40,approved_gateway="https://example.salad.cloud",transport=httpx.MockTransport(handler))
+        self.addCleanup(worker.close)
+        with self.assertRaises(RemoteError) as caught:worker.status(attempt)
+        self.assertTrue(caught.exception.missing_attempt)
+        with self.assertRaises(RemoteError) as caught:worker.create(attempt,{})
+        self.assertFalse(caught.exception.missing_attempt)
+        with self.assertRaises(RemoteError) as caught:worker.status("b"*32)
+        self.assertFalse(caught.exception.missing_attempt)
+
     def test_tampered_result_rejected(self):
         self.dispatch.tick(self.jid);self.dispatch.tick(self.jid);self.client.finish()
         self.client.remote["result_sha256"]="0"*64

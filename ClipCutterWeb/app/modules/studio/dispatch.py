@@ -30,8 +30,10 @@ NAME=re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,127}")
 MEDIA={"video/mp4","application/json","text/csv","image/jpeg"}
 class DispatchError(RuntimeError):pass
 class RemoteError(DispatchError):
-    def __init__(self,code):
-        self.code=code;super().__init__(f"Worker HTTP {code}; reconcile recorded attempt")
+    def __init__(self,code,*,method=None,path=None,missing_attempt=False):
+        self.code=code;self.missing_attempt=missing_attempt
+        route=f" ({method} {path.split('?',1)[0]})" if method and path else ""
+        super().__init__(f"Worker HTTP {code}{route}; reconcile recorded attempt")
 
 def canonical(value):
     return json.dumps(value,sort_keys=True,separators=(",",":"),allow_nan=False).encode()
@@ -62,7 +64,18 @@ class WorkerClient:
         if chunk is not None:headers={"X-Chunk-SHA256":hashlib.sha256(chunk).hexdigest(),"Content-Type":"application/octet-stream"}
         try:
             with self.client.stream(method,path,json=body,content=chunk,headers=headers) as res:
-                if res.status_code!=200:raise RemoteError(res.status_code)
+                if res.status_code!=200:
+                    # A gateway 404 is not proof that a worker attempt is absent.
+                    missing=False
+                    if res.status_code==404 and method=="GET" and re.fullmatch(r"/api/jobs/[a-f0-9]{32}",path):
+                        data=bytearray()
+                        for part in res.iter_bytes(chunk_size=4096):
+                            data.extend(part)
+                            if len(data)>4096:break
+                        if len(data)<=4096:
+                            try:missing=json.loads(data)=={"error":"Attempt not found"}
+                            except (ValueError,UnicodeError):pass
+                    raise RemoteError(res.status_code,method=method,path=path,missing_attempt=missing)
                 data=bytearray()
                 for part in res.iter_bytes():
                     data.extend(part)
@@ -180,6 +193,50 @@ class Dispatcher:
             c.execute("DELETE FROM gpu_commands WHERE job_id=? AND action='retry'",(jid,))
         return "retry_queued"
 
+    def recover_missing_upload(self,jid,row,m,caps):
+        """Concat-style recovery: a confirmed absent pre-submit job can reuse its immutable ID."""
+        a=row["attempt_id"]
+        if row["phase"] not in ("create_intent","staging"):
+            raise DispatchError("Submitted or output attempt missing; manual reconciliation required")
+        # Verify that the authenticated observation still belongs to the same live worker.
+        fresh=self.client.capabilities()
+        boot=caps.get("boot_id")
+        if (not isinstance(boot,str) or not ID.fullmatch(boot) or fresh.get("boot_id")!=boot
+                or fresh.get("source_sha",self.client.expected_sha)!=row["worker_sha"]):
+            raise DispatchError("Worker identity changed during missing-attempt recovery")
+        with self.store.admission(),self.store.connect() as c:
+            c.execute("BEGIN IMMEDIATE")
+            current=self.store.row(c,jid)
+            attempt=c.execute("SELECT attempt_id,phase FROM gpu_attempts WHERE job_id=?",(jid,)).fetchone()
+            if current["state"]!="ready" or not attempt or tuple(attempt)!=(a,row["phase"]):
+                raise DispatchError("Missing upload recovery state changed")
+            command=c.execute("SELECT action FROM gpu_commands WHERE job_id=?",(jid,)).fetchone()
+            if command and command["action"]=="cancel":
+                c.execute("INSERT OR IGNORE INTO gpu_attempt_history VALUES (?,?,?,?)",(a,jid,"cancelled",int(time.time())))
+                c.execute("UPDATE gpu_attempts SET phase='cancelled_clean' WHERE job_id=? AND attempt_id=?",(jid,a))
+                c.execute("UPDATE requests SET state='cancelled',message='Cancelled missing GPU upload; inputs retained',updated_at=? WHERE id=? AND owner=?",(int(time.time()),jid,self.store.owner))
+                c.execute("DELETE FROM gpu_commands WHERE job_id=? AND action='cancel'",(jid,))
+                return "cancelled_clean"
+            if command:raise DispatchError("Missing upload recovery command changed")
+        # Do not hold the admission/SQLite lock while hashing large verified videos.
+        root=safe_dir(self.store.root/"inputs"/jid);mapping=json.loads(row["mapping"])
+        for name,item in m["files"].items():
+            filename=mapping[name]
+            if not NAME.fullmatch(filename):raise DispatchError("Unsafe staged input")
+            p=root/filename
+            if p.resolve()!=p or not p.is_file() or p.stat().st_size!=item["size"] or sha_file(p)!=item["sha256"]:
+                raise DispatchError("Verified inputs changed; recovery held")
+        with self.store.admission(),self.store.connect() as c:
+            c.execute("BEGIN IMMEDIATE")
+            if self.store.row(c,jid)["state"]!="ready":raise DispatchError("Missing upload recovery state changed")
+            if c.execute("SELECT 1 FROM gpu_commands WHERE job_id=?",(jid,)).fetchone():return "cancel_pending"
+            changed=c.execute("UPDATE gpu_attempts SET phase='new' WHERE job_id=? AND attempt_id=? AND phase=?",(jid,a,row["phase"])).rowcount
+            if changed!=1:raise DispatchError("Missing upload attempt changed")
+            c.execute("UPDATE requests SET progress=100,message='Verified inputs retained; GPU upload recovery queued',updated_at=? WHERE id=? AND owner=?",(int(time.time()),jid,self.store.owner))
+        # Ordinary admission gates govern the next create; same ID and manifest
+        # make a repeated POST idempotent even if a response was previously lost.
+        return "recovery_queued"
+
     def _pending(self,c):
         return c.execute("SELECT count(*) FROM requests WHERE owner=? AND state IN ('awaiting_input','staging')",(self.store.owner,)).fetchone()[0]
     def prepare(self,jid,*,allow_during_intake=False):
@@ -289,7 +346,12 @@ class Dispatcher:
                         if changed!=1:raise DispatchError("GPU attempt changed before create")
                     row["worker_sha"]=source
                     remote=self.client.create(a,m)
-            else:remote=self.client.status(a)
+            else:
+                try:remote=self.client.status(a)
+                except RemoteError as exc:
+                    if exc.code==404 and exc.missing_attempt and row["phase"] in ("create_intent","staging"):
+                        return self.recover_missing_upload(jid,row,m,caps)
+                    raise
             self._validate(remote,row,m)
             record(self.store,jid,remote,parallel_limit=render_limit)
             state=remote["state"];local=self.store.get(jid)["state"]
