@@ -13,6 +13,7 @@ from .dispatch import Dispatcher,WorkerClient,DispatchError
 from .lifecycle import Lifecycle,SaladAPI,LifecycleError
 from .eligibility import blocker
 from .vps_export import local_row
+from .review import auto_review_pending,approve_automatically
 
 def authorized(store,cfg=None):
     return (os.environ.get("CLIPCUTTER_SCHEDULER_ENABLED")=="1" and
@@ -93,7 +94,7 @@ class Scheduler:
         self.store=store;self.cfg=cfg;self.api=api;self.worker=worker
         self.dispatch=Dispatcher(store,worker);self.lifecycle=Lifecycle(store,cfg,api,worker)
         self.control=Control(store)
-        self.pool=ThreadPoolExecutor(max_workers=4,thread_name_prefix="studio-lane")
+        self.pool=ThreadPoolExecutor(max_workers=5,thread_name_prefix="studio-lane")
         self.flights={};self.cursor=0;self.closing=False
         self.preloaded={};self.preload_instance=None
         self.last_error=None;self.last_error_until=0
@@ -103,7 +104,7 @@ class Scheduler:
         self.dispatch.close()  # VPS intake is owned by the independent web-process queue.
     def _jobs(self):
         with self.store.connect() as c:
-            return [dict(x) for x in c.execute("""SELECT r.id,r.state,r.payload,a.phase,g.action AS command FROM requests r
+            return [dict(x) for x in c.execute("""SELECT r.id,r.state,r.payload,r.message,a.phase,g.action AS command FROM requests r
              LEFT JOIN gpu_attempts a ON a.job_id=r.id LEFT JOIN gpu_commands g ON g.job_id=r.id WHERE r.owner=? ORDER BY r.created_at,r.id""",(self.store.owner,))]
     @staticmethod
     def eligible(row):
@@ -227,10 +228,17 @@ class Scheduler:
                         candidate=next((x for x in rows if available(x) and not x["command"] and x["state"]=="ready"
                                         and x["phase"] in (None,"new") and self.eligible(x)),None)
                         launch("upload",candidate,admit=True)
+            # Local review approval is independent of GPU readiness and CPU encoding.
+            if "approval" not in self.flights:
+                candidate=next((x for x in rows if available(x) and auto_review_pending(x)),None)
+                if candidate:
+                    jid=candidate["id"]
+                    self.flights["approval"]=(jid,self.pool.submit(approve_automatically,self.store,jid))
+                    occupied.add(jid)
             status=("worker_capacity_mismatch" if state in ("ready","worker_busy") and not supported else
                     "worker_unknown_remote_work" if admit and not matched else state)
             if remote_ready and self.last_error and time.monotonic()<self.last_error_until:status=self.last_error
-            elif remote_ready and any(lane!="vps" for lane in self.flights):status="pipeline_active" if pipeline else "dispatch_active"
+            elif remote_ready and any(lane not in ("vps","approval") for lane in self.flights):status="pipeline_active" if pipeline else "dispatch_active"
             self.control.mark(status,clear)
             for row in rows:
                 if row["state"]!="ready" or row["phase"] not in (None,"new") or row["id"] in occupied:continue

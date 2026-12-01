@@ -254,6 +254,7 @@ class Dispatcher:
         settings=request["settings"]
         # Execution location is Web-only metadata; keep existing GPU wire contract compatible.
         vps_requested=settings.pop("gpu_clip_extraction",True) is False
+        settings.pop("auto_approve_export",None)
         local_export=vps_requested and settings.get("mode")=="manual"
         # Smart is a VPS-only execution option; the scan worker needs no new wire value.
         if vps_requested and settings.get("mode")=="reference" and settings.get("cut_mode")=="smart":

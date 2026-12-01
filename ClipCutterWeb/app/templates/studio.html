@@ -1,4 +1,4 @@
-<link rel="stylesheet" href="/static/studio.css?v=20261201-queue-status-2">
+<link rel="stylesheet" href="/static/studio.css?v=20261201-auto-approval-1">
 <div id="studio" data-kind="{{ page.key }}">
 <nav class="studio-subtabs" aria-label="{{ page.title }} sections">
 <button type="button" data-view="new" aria-pressed="true" aria-controls="studio-new">{{ 'New Request' if page.key == 'extractor' else 'New Analysis' }}</button>
@@ -13,6 +13,7 @@
 {% if page.key == 'extractor' %}<div class="studio-source-controls">{% endif %}
 <label>Source link (Drive / YouTube) <input name="source" type="url" required maxlength="2048" placeholder="Paste video or Drive URL" autocomplete="off"></label>
 {% if page.key == 'extractor' %}
+<label>Auto Approve Export <select name="auto_approve_export"><option value="true" selected>Yes</option><option value="false">No</option></select></label>
 <label>Cut Mode <select name="cut_mode"><option value="accurate">Accurate</option><option value="copy" selected>Fast</option><option value="smart">Smart</option></select></label>
 <label>Audio <select name="include_audio"><option value="true" selected>Yes</option><option value="false">No</option></select></label>
 </div>
@@ -99,5 +100,5 @@
 </form>
 </dialog>
 {% endif %}
-</div><script defer src="/static/studio.js?v=20261201-queue-pagination-1"></script>
+</div><script defer src="/static/studio.js?v=20261201-auto-approval-1"></script>
 

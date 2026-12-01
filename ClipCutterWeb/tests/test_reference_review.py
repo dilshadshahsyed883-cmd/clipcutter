@@ -7,7 +7,7 @@ from fastapi import HTTPException
 from app.modules.studio.contracts import JobRequest
 from app.modules.studio.store import Store,safe_dir
 from app.modules.studio.dispatch import Dispatcher,canonical,DispatchError
-from app.modules.studio.review import Approval,get_review,approve,source_preview
+from app.modules.studio.review import Approval,get_review,approve,source_preview,approve_automatically
 
 def sha(b):return hashlib.sha256(b).hexdigest()
 VIDEO=b"\x00\x00\x00\x18ftypisom synthetic";REF=b"reference"
@@ -103,6 +103,47 @@ class ReviewTests(unittest.TestCase):
         result=report(self.store,24)
         self.assertIn("vps_export | completed",result)
         self.assertIn("VPS delivery and verification:",result)
+
+    def enable_auto(self):
+        with self.store.connect() as c:
+            payload=json.loads(c.execute("SELECT payload FROM requests WHERE id=?",(self.jid,)).fetchone()[0])
+            payload["settings"].update(gpu_clip_extraction=False,auto_approve_export=True)
+            c.execute("UPDATE requests SET payload=? WHERE id=?",(json.dumps(payload),self.jid))
+
+    def test_auto_approval_recovery_and_idempotency(self):
+        self.enable_auto()
+        self.assertEqual(approve_automatically(self.store,self.jid),"review_ready")
+        self.scan()
+        row=self.d._row(self.jid)
+        self.assertNotIn("auto_approve_export",json.loads(row["manifest"])["job"]["request"]["settings"])
+        restarted=Store("owner",self.store.root.parent.parent)
+        self.assertEqual(approve_automatically(restarted,self.jid),"auto_approved")
+        attempt=self.d._row(self.jid)["attempt_id"]
+        self.assertEqual(self.d._row(self.jid)["phase"],"vps_new")
+        self.assertEqual(approve_automatically(restarted,self.jid),"review_ready")
+        self.assertEqual(self.d._row(self.jid)["attempt_id"],attempt)
+        self.assertEqual(json.loads((self.root/"approved-review.json").read_text())["ranges"],[{"start_ms":1000,"end_ms":3000}])
+        self.assertEqual(self.worker.starts,1)
+
+    def test_manual_preference_and_empty_auto_scan(self):
+        self.scan()
+        self.assertEqual(approve_automatically(self.store,self.jid),"review_ready")
+        self.assertEqual(self.store.get(self.jid)["state"],"review")
+        self.enable_auto()
+        with self.store.connect() as c:
+            r=json.loads(self.d._row(self.jid)["review_json"])
+            r.update(state="no_match",ranges=[])
+            c.execute("UPDATE gpu_attempts SET review_json=?,result_sha=? WHERE job_id=?",(canonical(r).decode(),sha(canonical(r)),self.jid))
+        self.assertEqual(approve_automatically(self.store,self.jid),"review_ready")
+        self.assertIn("no matching ranges",self.store.get(self.jid)["message"])
+        self.assertFalse((self.root/"approved-review.json").exists())
+
+    def test_auto_approval_rejects_changed_input(self):
+        self.enable_auto();self.scan()
+        (self.root/"source-0001.mp4").write_bytes(b"changed")
+        self.assertEqual(approve_automatically(self.store,self.jid),"review_ready")
+        self.assertIn("manual review",self.store.get(self.jid)["message"])
+        self.assertFalse((self.root/"approved-review.json").exists())
 
     def test_range_and_changed_input_rejected(self):
         self.scan()

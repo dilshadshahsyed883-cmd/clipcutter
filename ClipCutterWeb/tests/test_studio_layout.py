@@ -157,6 +157,15 @@ class StudioLayoutTests(unittest.TestCase):
         self.assertIn('tr.dataset.requestId=job.id',js)
         self.assertIn('downloadZip(job.id,true,zip)',js)
 
+    def test_auto_approve_export_control(self):
+        env=Environment(loader=FileSystemLoader(ROOT/"app/templates"))
+        html=env.get_template("studio.html").render(page={"key":"extractor","title":"Clip Extractor"})
+        self.assertIn('name="auto_approve_export"',html)
+        self.assertNotIn('name="auto_approve_export"',env.get_template("studio.html").render(page={"key":"analyzer","title":"Analyzer"}))
+        js=(ROOT/"app/static/studio.js").read_text()
+        self.assertIn('auto_approve_export:bool("auto_approve_export")',js)
+        self.assertIn("cfg.auto_approve_export??true",js)
+
     def test_extractor_queue_pagination(self):
         env=Environment(loader=FileSystemLoader(ROOT/"app/templates"))
         html=env.get_template("studio.html").render(page={"key":"extractor","title":"Clip Extractor"})

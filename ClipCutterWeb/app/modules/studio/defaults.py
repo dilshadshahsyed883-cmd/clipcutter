@@ -7,6 +7,7 @@ from .contracts import Strict, JobRequest, Extractor, drive_link
 class ExtractorPreferences(Strict):
     cut_mode: Literal["accurate","copy","smart"] = "copy"
     include_audio: bool = True
+    auto_approve_export: bool = True
 
 class ExtractorDefaults(ExtractorPreferences):
     output_folder: str | None = Field(default=None,max_length=2048)
@@ -41,7 +42,7 @@ class DefaultsStore:
             c.execute("BEGIN IMMEDIATE")
             row=c.execute("SELECT settings FROM extractor_defaults WHERE id=1").fetchone()
             current=ExtractorDefaults.model_validate_json(row[0]) if row else ExtractorDefaults()
-            updated=ExtractorDefaults.model_validate({**current.model_dump(),**value.model_dump()})
+            updated=ExtractorDefaults.model_validate({**current.model_dump(),**value.model_dump(exclude_unset=True)})
             c.execute("INSERT INTO extractor_defaults VALUES(1,?) ON CONFLICT(id) DO UPDATE SET settings=excluded.settings",(updated.model_dump_json(),))
         return updated
 
@@ -52,7 +53,7 @@ class DefaultsStore:
             row=c.execute("SELECT settings FROM extractor_defaults WHERE id=1").fetchone()
             current=ExtractorDefaults.model_validate_json(row[0]) if row else ExtractorDefaults()
             data=value.model_dump()
-            for key in ("cut_mode","include_audio"):
+            for key in ("cut_mode","include_audio","auto_approve_export"):
                 if key not in value.model_fields_set:
                     data[key]=getattr(current,key)
             updated=ExtractorDefaults.model_validate(data)

@@ -87,6 +87,7 @@ class Store:
             if row:
                 old=json.loads(row["payload"]); new=json.loads(payload)
                 old["settings"].setdefault("reference_uploads",[])
+                if old["settings"].get("kind")=="extractor":old["settings"].setdefault("auto_approve_export",False)
                 if new["input"]["source_kind"]=="auto" and old["input"]["source_kind"] in ("video","zip"):
                     old["input"]["source_kind"]="auto"
                 prior=c.execute("SELECT identity_id,label,slug FROM request_identities WHERE job_id=?",(row["id"],)).fetchone()

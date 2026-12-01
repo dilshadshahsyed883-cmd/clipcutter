@@ -82,6 +82,8 @@ class Extractor(Strict):
     scan_quality: Literal["rapid","balanced","thorough"]="balanced"
     ranges: list[Range]=Field(default_factory=list,max_length=1000)
     gpu_clip_extraction: bool=True
+    # Historical payloads and older API clients remain manual.
+    auto_approve_export: bool=False
     cut_mode: Literal["accurate","copy","smart"]="accurate"
     stitched: bool=False
     include_audio: bool=True

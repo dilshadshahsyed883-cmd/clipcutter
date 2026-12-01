@@ -5,7 +5,7 @@ import os
 import time
 from uuid import uuid4
 from fastapi import HTTPException
-from pydantic import BaseModel,ConfigDict,Field,model_validator
+from pydantic import BaseModel,ConfigDict,Field,ValidationError,model_validator
 from .contracts import Range
 from .store import safe_dir
 from .dispatch import canonical,sha_file,DispatchError,NAME,SHA
@@ -112,7 +112,42 @@ def source_preview(store,jid):
         raise HTTPException(409,"Verified preview source unavailable") from None
     return p,media[p.suffix.lower()]
 
-def approve(store,jid,approval):
+AUTO_REVIEW_HOLD="Auto approval requires manual review"
+
+def auto_review_pending(row):
+    if row.get("state")!="review" or row.get("phase")!="review_ready" or row.get("command") or (row.get("message") or "").startswith(AUTO_REVIEW_HOLD):
+        return False
+    settings=json.loads(row["payload"])["settings"]
+    return settings.get("kind")=="extractor" and settings.get("mode")=="reference" and settings.get("gpu_clip_extraction") is False and settings.get("auto_approve_export") is True
+
+def approve_automatically(store,jid):
+    """Recover acknowledged scans independently of GPU availability or browser sessions."""
+    with store.connect() as c:
+        job=dict(store.row(c,jid))
+        a=c.execute("SELECT phase,result_sha,review_json FROM gpu_attempts WHERE job_id=?",(jid,)).fetchone()
+        command=c.execute("SELECT action FROM gpu_commands WHERE job_id=?",(jid,)).fetchone()
+        if not a or not auto_review_pending({**job,"phase":a["phase"],"command":command}):return "review_ready"
+        digest=a["result_sha"]
+        result=json.loads(a["review_json"])
+    if not result["ranges"]:
+        reason="no matching ranges"
+    else:
+        try:
+            approval=Approval(scan_sha256=digest,ranges=[{"start_ms":r["start_ms"],"end_ms":r["end_ms"]} for r in result["ranges"]])
+            approve(store,jid,approval,automatic=True)
+            return "auto_approved"
+        except ValidationError:
+            reason="invalid scan ranges"
+        except HTTPException as exc:
+            if exc.status_code not in (409,422):raise
+            reason="scan or input validation failed"
+    # Do not spin on empty/invalid scans. Manual approval remains available.
+    with store.admission(),store.connect() as c:
+        c.execute("UPDATE requests SET message=?,updated_at=? WHERE id=? AND owner=? AND state='review' AND EXISTS (SELECT 1 FROM gpu_attempts WHERE job_id=? AND phase='review_ready' AND result_sha=?)",
+                  (AUTO_REVIEW_HOLD+": "+reason,int(time.time()),jid,store.owner,jid,digest))
+    return "review_ready"
+
+def approve(store,jid,approval,*,automatic=False):
     with store.admission(),store.connect() as c:
         c.execute("BEGIN IMMEDIATE");job=store.row(c,jid);a=_attempt(c,jid)
         ranges=[x.model_dump() for x in sorted(approval.ranges,key=lambda x:x.start_ms)]
@@ -126,6 +161,9 @@ def approve(store,jid,approval):
             raise HTTPException(409,"Review already approved with different ranges")
         if job["state"]!="review" or a["phase"]!="review_ready" or a["result_sha"]!=approval.scan_sha256:
             raise HTTPException(409,"Scan acknowledgement or review version mismatch")
+        if automatic:
+            command=c.execute("SELECT action FROM gpu_commands WHERE job_id=?",(jid,)).fetchone()
+            if not auto_review_pending({**dict(job),"phase":a["phase"],"command":command}):raise HTTPException(409,"Auto approval no longer eligible")
         m=json.loads(a["manifest"]);mapping=json.loads(a["mapping"]);result=json.loads(a["review_json"])
         if m["action"]!="scan":raise HTTPException(409,"Not a reference scan")
         if any(x["end_ms"]>result["duration_ms"] for x in ranges):raise HTTPException(422,"Range exceeds source duration")
