@@ -47,6 +47,24 @@ class SchedulerControlTests(unittest.TestCase):
             self.c.mark("stopped","stop")
             self.assertIsNone(self.c.snapshot()["action"])
 
+    def test_manual_power_controls_keep_queue_pause_and_stop_supersedes_start(self):
+        env={"CLIPCUTTER_SCHEDULER_ENABLED":"1","CLIPCUTTER_LIFECYCLE_ENABLED":"1","CLIPCUTTER_APPROVED_OWNER":"owner",
+          "CLIPCUTTER_APPROVED_SALAD_GROUP":"/organizations/voice-generation/projects/default/containers/clipcutter-gpu",
+          "CLIPCUTTER_APPROVED_WORKER_GATEWAY":"https://example.salad.cloud"}
+        with patch.dict(os.environ,env,clear=True):
+            self.c.mark("stopped")
+            self.c.set_paused(True)
+            start=self.c.command("start",self.cfg)
+            self.assertTrue(start["paused"])
+            self.assertEqual(start["action"],"start")
+            self.assertEqual(self.c.set_paused(True)["action"],"start")
+            stop=self.c.command("stop",self.cfg)
+            self.assertTrue(stop["paused"])
+            self.assertEqual(stop["action"],"stop")
+            with self.assertRaises(LifecycleError):self.c.command("start",self.cfg)
+            self.c.mark("stopped","stop")
+            self.assertTrue(self.c.command("start",self.cfg)["paused"])
+
 class PipelineLaneTests(unittest.TestCase):
     def setUp(self):
         tmp=tempfile.TemporaryDirectory();self.addCleanup(tmp.cleanup)
