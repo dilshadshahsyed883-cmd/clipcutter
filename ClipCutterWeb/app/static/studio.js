@@ -486,7 +486,6 @@
    const exporting=count(j=>j.state==="processing"&&j.gpu_phase?.startsWith("vps_"));
    const state=paused?"Paused":queueConfig?.dispatch_enabled?"Running":"Queue active";
    $("queue-status").textContent=state+" · GPU processing "+scan+"/"+(queueConfig?.parallel??"—")+" · Uploading "+uploading+" · GPU Ready "+gpuReady+" · Delivering "+delivering+" · Intake "+intake+" · VPS Ready "+vpsReady+" · VPS Export "+exporting;
-   $("queue-start").disabled=queueBusy||!queueConfig?.dispatch_enabled||queueConfig.auto_start||queueConfig.scheduler?.action==="start"||queueGroup!=="stopped";
  }
  async function refreshQueueWorker(paused,jobs){
    const results=await Promise.allSettled([gpuAPI("/config"),gpuAPI("/status/cached")]);
@@ -500,13 +499,6 @@
      "Worker configuration unavailable";
    queueState(queueConfig?.scheduler?.paused??paused,jobs);
  }
- if(kind==="extractor")$("queue-start").onclick=async()=>{
-   if(queueBusy||$("queue-start").disabled)return;
-   queueBusy=true;queueState(Boolean(queueConfig?.scheduler?.paused));
-   try{await gpuAPI("/actions/start","POST");status.textContent="Start requested.";}
-   catch(err){status.textContent=err.message;}
-   finally{queueBusy=false;await refresh();}
- };
  async function queueCommand(action){if(queueBusy)return;queueBusy=true;$("queue-pause").disabled=$("queue-resume").disabled=true;try{const data=await api("/queue/"+action,"POST");queueBusy=false;queueState(data.paused);status.textContent=data.paused?"Queue paused; active work may finish.":"Queue resumed";}catch(err){status.textContent=err.message;}finally{queueBusy=false;await refresh();}}
  $("queue-pause").onclick=()=>queueCommand("pause");$("queue-resume").onclick=()=>queueCommand("resume");
  setView("new");
