@@ -48,7 +48,7 @@ class Control:
             c.execute("BEGIN IMMEDIATE")
             row=c.execute("SELECT action FROM scheduler_control WHERE id=1").fetchone()
             if not paused and row["action"]=="stop":raise LifecycleError("Stop confirmation pending")
-            c.execute("UPDATE scheduler_control SET paused=?,action=CASE WHEN ?=1 AND action='start' THEN NULL ELSE action END WHERE id=1",(int(paused),int(paused)))
+            c.execute("UPDATE scheduler_control SET paused=? WHERE id=1",(int(paused),))
         return self.snapshot()
     def command(self,action,cfg):
         if action in ("pause","resume"):return self.set_paused(action=="pause")
@@ -60,10 +60,12 @@ class Control:
             pending=row["action"]
             if action in ("start","stop"):
                 if cfg.auto_start:raise LifecycleError("Select Manual mode first")
-                if pending and pending!=action:raise LifecycleError("Wait for pending worker action")
-                c.execute("UPDATE scheduler_control SET paused=?,action=? WHERE id=1",(int(action=="stop"),action))
+                # Worker power and Production pause are independent, as in Concat.
+                # Stop may supersede a pending Start; never supersede a pending Stop.
+                if pending and pending!=action and action!="stop":raise LifecycleError("Wait for pending worker action")
+                c.execute("UPDATE scheduler_control SET paused=CASE WHEN ?='stop' THEN 1 ELSE paused END,action=? WHERE id=1",(action,action))
             elif action=="pause":
-                c.execute("UPDATE scheduler_control SET paused=1,action=CASE WHEN action='start' THEN NULL ELSE action END WHERE id=1")
+                c.execute("UPDATE scheduler_control SET paused=1 WHERE id=1")
             elif action=="resume":
                 if pending=="stop":raise LifecycleError("Stop confirmation pending")
                 c.execute("UPDATE scheduler_control SET paused=0 WHERE id=1")
@@ -102,7 +104,7 @@ class Scheduler:
     def _may_start(self,limit):
         ctl=self.control.snapshot()
         rec=self.lifecycle.snapshot()
-        return (not self.closing and not ctl["paused"] and ctl["action"]!="stop"
+        return (not self.closing and not ctl["paused"] and ctl["action"] is None
                 and self.cfg.parallel==limit and rec.get("status") in ("ready","worker_busy")
                 and type(rec.get("concurrency")) is int and rec["concurrency"]>=limit)
 
@@ -138,7 +140,7 @@ class Scheduler:
             pipeline=record.get("pipeline_version")==1
             limit=self.cfg.parallel
             supported=type(capacity) is int and capacity>=limit and (limit==1 or pipeline)
-            admit=not paused and action!="stop" and state in ("ready","worker_busy") and supported
+            admit=not paused and action is None and state in ("ready","worker_busy") and supported
             rows=self._jobs()
             local=[x for x in rows if local_row(x)]
             rows=[x for x in rows if not local_row(x)]
