@@ -241,7 +241,8 @@ class DispatchTests(unittest.TestCase):
             c.execute("UPDATE requests SET payload=? WHERE id=?",(json.dumps(p),self.jid))
         with patch.dict("os.environ",{"CLIPCUTTER_YOUTUBE_DISPATCH_ENABLED":"0"}):
             with self.assertRaisesRegex(DispatchError,"YouTube"):self.dispatch.tick(self.jid)
-        with patch.dict("os.environ",{"CLIPCUTTER_YOUTUBE_DISPATCH_ENABLED":"1"}):
+        # An unset flag is enabled by default, but cannot bypass capability checks.
+        with patch.dict("os.environ",{},clear=True):
             with self.assertRaisesRegex(DispatchError,"advertise YouTube"):self.dispatch.tick(self.jid)
             self.assertEqual(self.client.creates,0)
             with patch.object(self.client,"capabilities",return_value={"active_renders":0,"source_kinds":["video","youtube"]}):
