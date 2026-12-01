@@ -109,7 +109,7 @@ class ReviewTests(unittest.TestCase):
         scan_json=original_scan(self.store,self.jid)
         attempt=self.d._row(self.jid)["attempt_id"]
         scratch=self.store.root/"vps-export"/attempt
-        partial=safe_dir(self.store.root/"delivery-parts"/self.jid)
+        partial=safe_dir(safe_dir(self.store.root/"delivery-parts")/self.jid)
         (partial/"temporary").write_bytes(b"temp")
         shared=safe_dir(self.store.root/"identity-library")
         (shared/"saved.jpg").write_bytes(REF)
@@ -170,6 +170,17 @@ class ReviewTests(unittest.TestCase):
         self.assertEqual(approve_automatically(self.store,self.jid),"review_ready")
         self.assertIn("manual review",self.store.get(self.jid)["message"])
         self.assertFalse((self.root/"approved-review.json").exists())
+
+    def test_cleanup_rejects_unsafe_parent_directory(self):
+        from app.modules.studio.completed_cleanup import remove_dir
+        parent=safe_dir(self.store.root/"delivery-parts")
+        partial=safe_dir(parent/self.jid)
+        marker=partial/"temporary"
+        marker.write_bytes(b"retain")
+        parent.chmod(0o755)
+        with self.assertRaises(HTTPException):
+            remove_dir(self.store.root,partial)
+        self.assertEqual(marker.read_bytes(),b"retain")
 
     def test_cleanup_holds_review_and_unacknowledged_or_damaged_output(self):
         from app.modules.studio.completed_cleanup import pending,cleanup

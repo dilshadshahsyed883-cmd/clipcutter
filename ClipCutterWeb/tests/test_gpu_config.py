@@ -87,8 +87,8 @@ class GPUWebTests(unittest.TestCase):
         data={"output_folder":"https://drive.google.com/drive/folders/abcdef123456789","reference_mode":"upload","mode":"manual","threshold":.65,"scan_quality":"thorough"}
         self.assertEqual(self._post(path,"invalid",data).status_code,403)
         self.assertEqual(self._post(path,csrf,data).status_code,200)
-        self.assertEqual(self.client.get("/api/v1/studio/extractor-defaults").json(),{**data,"cut_mode":"copy","include_audio":True})
-        prefs={"cut_mode":"smart","include_audio":False}
+        self.assertEqual(self.client.get("/api/v1/studio/extractor-defaults").json(),{**data,"cut_mode":"copy","include_audio":True,"auto_approve_export":True})
+        prefs={"cut_mode":"smart","include_audio":False,"auto_approve_export":False}
         self.assertEqual(self._post("/api/v1/studio/extractor-preferences",csrf,prefs).status_code,200)
         self.assertEqual(self._post(path,csrf,data).status_code,200)
         self.assertEqual(self.client.get("/api/v1/studio/extractor-defaults").json(),{**data,**prefs})
@@ -97,6 +97,7 @@ class GPUWebTests(unittest.TestCase):
         self.assertEqual(self.client.get(path).json()["threshold"],.4)
         self.assertEqual(self.client.get(path).json()["cut_mode"],"smart")
         self.assertFalse(self.client.get(path).json()["include_audio"])
+        self.assertFalse(self.client.get(path).json()["auto_approve_export"])
 
     def test_web_proxy_management(self):
         path=API+"/youtube-proxy"
