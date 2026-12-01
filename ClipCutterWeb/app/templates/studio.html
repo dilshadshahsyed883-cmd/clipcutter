@@ -1,4 +1,4 @@
-<link rel="stylesheet" href="/static/studio.css?v=20261129-cut-audio-1">
+<link rel="stylesheet" href="/static/studio.css?v=20261201-production-queue-1">
 <div id="studio" data-kind="{{ page.key }}">
 <nav class="studio-subtabs" aria-label="{{ page.title }} sections">
 <button type="button" data-view="new" aria-pressed="true" aria-controls="studio-new">{{ 'New Request' if page.key == 'extractor' else 'New Analysis' }}</button>
@@ -56,9 +56,19 @@
 
 </section>
 <section class="content-card studio-card" id="studio-queue" data-panel="queue" {% if page.key != "extractor" %}hidden{% endif %}>
+{% if page.key == 'extractor' %}
+<div class="studio-queue-overview">
+<div class="studio-heading"><h2>Production queue</h2><span id="queue-status" role="status" class="studio-queue-pill">Checking…</span></div>
+<div class="studio-actions studio-queue-controls"><button id="queue-start" type="button" disabled>Start Queue</button><button id="queue-pause" class="studio-secondary" type="button" disabled>Pause Queue</button><button id="queue-resume" type="button" disabled>Resume Queue</button></div>
+<p id="queue-worker-status" class="studio-note">Checking worker status…</p>
+<p class="studio-note">Pause holds new submissions; active scans and exports can finish.</p>
+</div>
+<div id="request-rows" class="studio-queue-jobs" aria-label="Production requests"></div>
+{% else %}
 <div class="studio-heading"><h2>Request queue</h2><div class="studio-actions"><span id="queue-status" role="status" class="studio-status-chip">Checking…</span><button id="queue-pause" class="studio-secondary" type="button" disabled>Pause Queue</button><button id="queue-resume" type="button" disabled>Resume Queue</button></div></div>
 
  <div class="studio-table-wrap"><table class="studio-table"><thead><tr><th>Request</th><th>State</th><th>Progress</th><th>Message</th><th>Actions</th></tr></thead><tbody id="request-rows"></tbody></table></div>
+{% endif %}
 </section>
 <section class="content-card studio-card" id="batch-panel" data-panel="queue" data-extra hidden><h2>Batch videos</h2><div id="batch-members"></div></section>
 <section class="content-card studio-card" id="review-panel" data-panel="results" data-extra hidden>
@@ -76,4 +86,4 @@
 <h2>{{ "Verified outputs" if page.key == "extractor" else "Analysis results" }}</h2>{% if page.key == "extractor" %}<p id="output-job-status" class="studio-note" role="status" aria-live="polite"></p><div id="output-jobs"></div><div id="output-parking" hidden><div id="output-job-detail">{% else %}<label>Completed request <select id="result-request"><option value="">Select a request</option></select></label>{% endif %}<div id="person-results"></div><p id="output-status" role="status">Select Outputs on a request to inspect its available files.</p>
 {% if page.key == "extractor" %}<div id="output-controls" class="studio-actions" hidden><label>Output view <select id="output-view"><option value="list">List</option><option value="grid">Thumbnail grid</option></select></label><button type="button" id="output-select-all" class="studio-secondary">Select All</button><button type="button" id="output-deselect-all" class="studio-secondary">Deselect All</button><button type="button" id="output-delete-selected" class="studio-danger">Delete Selected</button><span class="studio-note">Delete here affects the local library only; delivered Drive files are unchanged.</span><button type="button" id="output-zip" class="studio-secondary">Download Selected ZIP</button></div>{% endif %}<div id="output-list"></div><video id="output-preview" controls preload="metadata" hidden></video>{% if page.key == "extractor" %}</div></div>{% endif %}
 </section>
-</div><script defer src="/static/studio.js?v=20261129-cut-audio-1"></script>
+</div><script defer src="/static/studio.js?v=20261201-production-queue-1"></script>
