@@ -157,6 +157,21 @@ class StudioLayoutTests(unittest.TestCase):
         self.assertIn('tr.dataset.requestId=job.id',js)
         self.assertIn('downloadZip(job.id,true,zip)',js)
 
+    def test_extractor_queue_pagination(self):
+        env=Environment(loader=FileSystemLoader(ROOT/"app/templates"))
+        html=env.get_template("studio.html").render(page={"key":"extractor","title":"Clip Extractor"})
+        analyzer=env.get_template("studio.html").render(page={"key":"analyzer","title":"Analyzer"})
+        for control in ("queue-pagination","queue-page-prev","queue-page-status","queue-page-next"):
+            self.assertIn('id="'+control+'"',html)
+            self.assertNotIn('id="'+control+'"',analyzer)
+        js=(ROOT/"app/static/studio.js").read_text()
+        self.assertIn("const QUEUE_PAGE_SIZE=10;",js)
+        self.assertIn("jobs.slice(start,start+QUEUE_PAGE_SIZE)",js)
+        self.assertIn("queuePage=page.page",js)
+        self.assertIn("renderQueueRows(data.requests)",js)
+        self.assertIn("refreshQueueWorker(data.paused,data.requests)",js)
+        self.assertIn("renderOutputJobs(complete)",js)
+
     def test_extractor_concat_queue_layout(self):
         env=Environment(loader=FileSystemLoader(ROOT/"app/templates"))
         html=env.get_template("studio.html").render(page={"key":"extractor","title":"Clip Extractor"})

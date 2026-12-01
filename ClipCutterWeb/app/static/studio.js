@@ -432,21 +432,28 @@
    // Match the scheduler's FIFO tie-breaker without mutating the API response.
    return [...jobs].sort((a,b)=>rank(a)-rank(b)||(a.created_at??0)-(b.created_at??0)||a.id.localeCompare(b.id));
  }
- async function refresh(){
-   if(refreshing||document.hidden)return;refreshing=true;
-   try{const data=await api("/requests?kind="+kind),rows=$("request-rows");
-     if(kind==="extractor")await refreshQueueWorker(data.paused,data.requests);
-     else queueState(data.paused,data.requests);
-     rows.replaceChildren();
-     jobLabels.clear();latestJobs.clear();for(const job of data.requests){jobLabels.set(job.id,displayJobId(job));latestJobs.set(job.id,job);}
-     const complete=data.requests.filter(j=>j.state==="completed"&&!deleted.has(j.id));
-     if(kind==="extractor")renderOutputJobs(complete);
-     else{
-       const picker=$("result-request"),prior=picker.value;
-       picker.replaceChildren(new Option("Select a request",""));for(const job of complete)picker.add(new Option(job.id.slice(0,8),job.id));if([...picker.options].some(o=>o.value===prior))picker.value=prior;
-     }
-     if(!data.requests.some(item=>!deleted.has(item.id))){if(kind==="extractor"){const empty=put("p","No requests yet.");empty.className="studio-note studio-queue-empty";rows.append(empty);}else{const tr=document.createElement("tr"),td=put("td","No requests yet.");td.colSpan=5;tr.append(td);rows.append(tr);}}
-     for(const job of orderedQueueJobs(data.requests).filter(item=>!deleted.has(item.id))){const tr=document.createElement(kind==="extractor"?"article":"tr");tr.dataset.requestId=job.id;
+ const QUEUE_PAGE_SIZE=10;
+ let queuePage=1;
+ function queuePageWindow(jobs,page){
+   const pages=Math.max(1,Math.ceil(jobs.length/QUEUE_PAGE_SIZE));
+   page=Math.max(1,Math.min(page,pages));
+   const start=(page-1)*QUEUE_PAGE_SIZE;
+   return {page,pages,start,items:jobs.slice(start,start+QUEUE_PAGE_SIZE)};
+ }
+ function renderQueueRows(jobs){
+   const rows=$("request-rows");
+   rows.replaceChildren();
+   const ordered=orderedQueueJobs(jobs).filter(item=>!deleted.has(item.id));
+   let visible=ordered;
+   if(kind==="extractor"){
+     const page=queuePageWindow(ordered,queuePage);queuePage=page.page;visible=page.items;
+     $("queue-pagination").hidden=page.pages<=1;
+     $("queue-page-prev").disabled=queuePage===1;
+     $("queue-page-next").disabled=queuePage===page.pages;
+     $("queue-page-status").textContent="Showing "+(ordered.length?page.start+1:0)+"–"+(page.start+visible.length)+" of "+ordered.length+" jobs · Page "+queuePage+" of "+page.pages;
+   }
+   if(!ordered.length){if(kind==="extractor"){const empty=put("p","No requests yet.");empty.className="studio-note studio-queue-empty";rows.append(empty);}else{const tr=document.createElement("tr"),td=put("td","No requests yet.");td.colSpan=5;tr.append(td);rows.append(tr);}}
+   for(const job of visible){const tr=document.createElement(kind==="extractor"?"article":"tr");tr.dataset.requestId=job.id;
        const gpuUploading=job.state==="ready"&&job.message.startsWith("GPU uploading:");
        const label=gpuUploading?(job.progress===100?"GPU input ready":"Uploading to GPU"):job.state.replaceAll("_"," ");
        if(kind==="extractor"){
@@ -483,6 +490,24 @@
        }
        if(job.state==="awaiting_input")actions.append(button("Cancel",async()=>{try{await api("/requests/"+job.id+"/cancel","POST");await refresh();if(selected===job.id)await showOutputs(job.id);}catch(err){status.textContent=err.message;}}));
        tr.append(actions);rows.append(tr);}
+ }
+ if(kind==="extractor"){
+   $("queue-page-prev").onclick=()=>{queuePage--;renderQueueRows([...latestJobs.values()]);};
+   $("queue-page-next").onclick=()=>{queuePage++;renderQueueRows([...latestJobs.values()]);};
+ }
+ async function refresh(){
+   if(refreshing||document.hidden)return;refreshing=true;
+   try{const data=await api("/requests?kind="+kind);
+     if(kind==="extractor")await refreshQueueWorker(data.paused,data.requests);
+     else queueState(data.paused,data.requests);
+     jobLabels.clear();latestJobs.clear();for(const job of data.requests){jobLabels.set(job.id,displayJobId(job));latestJobs.set(job.id,job);}
+     const complete=data.requests.filter(j=>j.state==="completed"&&!deleted.has(j.id));
+     if(kind==="extractor")renderOutputJobs(complete);
+     else{
+       const picker=$("result-request"),prior=picker.value;
+       picker.replaceChildren(new Option("Select a request",""));for(const job of complete)picker.add(new Option(job.id.slice(0,8),job.id));if([...picker.options].some(o=>o.value===prior))picker.value=prior;
+     }
+     renderQueueRows(data.requests);
    }catch(err){status.textContent="Refresh failed: "+err.message;}finally{refreshing=false;}
  }
  let queueBusy=false, queueConfig=null, queueGroup=null, queueJobs=[];
