@@ -141,6 +141,9 @@ class Scheduler:
             pipeline=record.get("pipeline_version")==1
             limit=self.cfg.parallel
             supported=type(capacity) is int and capacity>=limit and (limit==1 or pipeline)
+            # Do not contact a deploying/stopped worker just because a local
+            # attempt journal exists. Wait for authenticated lifecycle readiness.
+            remote_ready=state in ("ready","worker_busy","ready_dispatch_blocked","draining","idle_countdown")
             admit=not paused and action is None and state in ("ready","worker_busy") and supported
             rows=self._jobs()
             local=[x for x in rows if local_row(x)]
@@ -171,10 +174,10 @@ class Scheduler:
                 occupied.add(cpu["id"])
             # One download lane, one polling/control lane, one upload/start lane.
             # A legacy worker remains serial; existing jobs still reconcile while paused.
-            if pipeline or not self.flights:
+            if remote_ready and (pipeline or not self.flights):
                 delivery=next((x for x in active if x["phase"] in output_phases and available(x)),None)
                 launch("delivery",delivery)
-            if pipeline or not self.flights:
+            if remote_ready and (pipeline or not self.flights):
                 observe=[x for x in rows if available(x) and (x["command"] or x["phase"] in observe_phases|{"failed","cancelled"})]
                 if observe:
                     commands=[x for x in observe if x["command"]]
@@ -182,7 +185,7 @@ class Scheduler:
                     item=candidates[self.cursor%len(candidates)]
                     self.cursor+=1
                     launch("observe",item,observe=True)
-            if pipeline or not self.flights:
+            if remote_ready and (pipeline or not self.flights):
                 uploading=next((x for x in active if x["phase"] in upload_phases and not x["command"]),None)
                 if uploading:
                     if available(uploading):launch("upload",uploading,admit=admit and matched)
@@ -196,8 +199,8 @@ class Scheduler:
                         launch("upload",candidate,admit=True)
             status=("worker_capacity_mismatch" if state in ("ready","worker_busy") and not supported else
                     "worker_unknown_remote_work" if admit and not matched else state)
-            if self.last_error and time.monotonic()<self.last_error_until:status=self.last_error
-            elif self.flights:status="pipeline_active" if pipeline else "dispatch_active"
+            if remote_ready and self.last_error and time.monotonic()<self.last_error_until:status=self.last_error
+            elif remote_ready and any(lane!="vps" for lane in self.flights):status="pipeline_active" if pipeline else "dispatch_active"
             self.control.mark(status,clear)
             for row in rows:
                 if row["state"]!="ready" or row["phase"] not in (None,"new") or row["id"] in occupied:continue
