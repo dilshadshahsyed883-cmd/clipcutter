@@ -8,6 +8,7 @@ from unittest.mock import patch
 from app.modules.studio.gpu import GPUSettings
 from app.modules.studio.store import Store
 from app.modules.studio.scheduler import Control,authorized,Scheduler,policy_only_change
+from app.modules.studio.dispatch import DispatchError
 from app.modules.studio.lifecycle import LifecycleError
 from test_gpu_dispatch import DispatchTests,Fake,request
 from test_gpu_lifecycle import FakeSalad
@@ -132,6 +133,82 @@ class PipelineLaneTests(unittest.TestCase):
                 self.assertNotIn("upload",s.flights)
                 self.assertIn("delivery",s.flights)
             finally:self.release.set()
+
+class PreloadCapacityTests(unittest.TestCase):
+    def setUp(self):
+        tmp=tempfile.TemporaryDirectory();self.addCleanup(tmp.cleanup)
+        self.store=Store("owner",Path(tmp.name).resolve())
+
+    def row(self,key,phase):
+        return dict(id=key*32,state="processing" if phase=="processing" else "ready",
+                    phase=phase,command=None,payload=json.dumps(request(key*32).model_dump()))
+
+    def select(self,limit,rows,cached=(),*,renders=None,paused=False,pipeline=1,instance="worker-a",expired=False,backlog=0):
+        from time import monotonic
+        s=Scheduler(self.store,FakeSalad(),Fake(),GPUSettings(parallel=limit))
+        self.addCleanup(s.close)
+        s.preload_instance="worker-a"
+        s.preloaded={key*32:monotonic()-(20 if expired else 0) for key in cached}
+        record={"status":"worker_busy","instance":instance,"pipeline_version":pipeline,"concurrency":limit,
+                "worker_counts":{"active_renders":limit if renders is None else renders,
+                                 "staging":sum(x["phase"]=="staging" for x in rows),"undelivered":backlog}}
+        s.control.set_paused(paused)
+        selected=[]
+        def launch(lane,jid,**options):
+            selected.append((lane,jid,options));return True
+        with patch.object(s,"_jobs",return_value=rows),patch.object(s.lifecycle,"tick",return_value="worker_busy"),patch.object(s.lifecycle,"snapshot",return_value=record),patch.object(s,"_launch",side_effect=launch):
+            s.tick()
+        return [x for x in selected if x[0]=="upload"]
+
+    def test_second_preload_admitted_for_one_and_two_render_slots(self):
+        for limit in (1,2):
+            with self.subTest(parallel=limit):
+                rows=[self.row(str(i),"processing") for i in range(limit)]
+                rows += [self.row("a","staging"),self.row("b",None)]
+                upload=self.select(limit,rows,cached=("a",))
+                self.assertEqual([x[1] for x in upload],["b"*32])
+                self.assertTrue(upload[0][2]["admit"])
+
+    def test_only_verified_preloaded_result_is_cached(self):
+        from concurrent.futures import Future
+        s=Scheduler(self.store,FakeSalad(),Fake(),GPUSettings())
+        self.addCleanup(s.close)
+        for result,expected in (("preloaded",True),("staging",False),("preloaded",True),("cancel_pending",False)):
+            future=Future();future.set_result(result)
+            s.flights["upload"]=("a"*32,future)
+            s._reap()
+            self.assertEqual("a"*32 in s.preloaded,expected)
+        s.preloaded["a"*32]=0
+        future=Future();future.set_exception(DispatchError("lost worker"))
+        s.flights["upload"]=("a"*32,future)
+        s._reap()
+        self.assertNotIn("a"*32,s.preloaded)
+
+    def test_third_preload_is_held_for_either_render_limit(self):
+        for limit in (1,2):
+            rows=[self.row(str(i),"processing") for i in range(limit)]
+            rows += [self.row("a","staging"),self.row("b","staging"),self.row("c",None)]
+            self.assertEqual(self.select(limit,rows,cached=("a","b")),[])
+
+    def test_partial_second_upload_continues_behind_ready_preload(self):
+        rows=[self.row("0","processing"),self.row("a","staging"),self.row("b","staging"),self.row("c",None)]
+        self.assertEqual([x[1] for x in self.select(1,rows,cached=("a",))],["b"*32])
+
+    def test_free_slot_starts_oldest_preload_before_new_upload(self):
+        rows=[self.row("a","staging"),self.row("b","staging"),self.row("c",None)]
+        self.assertEqual([x[1] for x in self.select(2,rows,cached=("a","b"),renders=1)],["a"*32])
+
+    def test_restart_expiry_and_instance_change_revalidate_staged_job(self):
+        rows=[self.row("0","processing"),self.row("a","staging"),self.row("b",None)]
+        for options in ({},{"cached":("a",),"expired":True},{"cached":("a",),"instance":"worker-b"}):
+            self.assertEqual([x[1] for x in self.select(1,rows,**options)],["a"*32])
+
+    def test_pause_legacy_worker_and_output_backlog_hold_new_preload(self):
+        rows=[self.row("0","processing"),self.row("a","staging"),self.row("b",None)]
+        for options in ({"paused":True},{"pipeline":None}):
+            self.assertEqual(self.select(1,rows,cached=("a",),**options),[])
+        rows += [self.row("d","output_ready"),self.row("e","output_ready")]
+        self.assertEqual(self.select(1,rows,cached=("a",),backlog=2),[])
 
 class PauseDispatchTests(unittest.TestCase):
     def setUp(self):DispatchTests.setUp(self)

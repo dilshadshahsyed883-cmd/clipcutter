@@ -24,6 +24,8 @@ def authorized(store,cfg=None):
 
 POLICY_FIELDS={"auto_start","image_pull_threshold","image_pull_seconds",
                "salad_max_reallocations","salad_reallocate_cooldown","parallel"}
+PRELOAD_JOBS=2
+PRELOAD_RECHECK_SECONDS=10
 
 def policy_only_change(old,new):
     return old.model_dump(exclude=POLICY_FIELDS)==new.model_dump(exclude=POLICY_FIELDS)
@@ -93,6 +95,7 @@ class Scheduler:
         self.control=Control(store)
         self.pool=ThreadPoolExecutor(max_workers=4,thread_name_prefix="studio-lane")
         self.flights={};self.cursor=0;self.closing=False
+        self.preloaded={};self.preload_instance=None
         self.last_error=None;self.last_error_until=0
     def close(self):
         self.closing=True
@@ -125,11 +128,17 @@ class Scheduler:
         for lane,(jid,future) in list(self.flights.items()):
             if not future.done():continue
             del self.flights[lane]
-            try:future.result()
+            try:
+                result=future.result()
+                if lane=="upload":
+                    if result=="preloaded":self.preloaded[jid]=time.monotonic()
+                    else:self.preloaded.pop(jid,None)
             except DispatchError as exc:
+                self.preloaded.pop(jid,None)
                 self.last_error="worker_reconcile_required: "+str(exc)[:250]
                 self.last_error_until=time.monotonic()+10
             except Exception:
+                self.preloaded.pop(jid,None)
                 self.last_error="scheduler_error_reconcile"
                 self.last_error_until=time.monotonic()+10
 
@@ -149,6 +158,11 @@ class Scheduler:
             # Do not contact a deploying/stopped worker just because a local
             # attempt journal exists. Wait for authenticated lifecycle readiness.
             remote_ready=state in ("ready","worker_busy","ready_dispatch_blocked","draining","idle_countdown")
+            # This cache is only a short-lived scheduling hint. The dispatcher
+            # authenticates offsets and capacity again before every upload/start.
+            instance=record.get("instance")
+            if not remote_ready or instance!=self.preload_instance:self.preloaded.clear()
+            self.preload_instance=instance
             admit=not paused and action is None and state in ("ready","worker_busy") and supported
             rows=self._jobs()
             local=[x for x in rows if local_row(x)]
@@ -158,6 +172,9 @@ class Scheduler:
             upload_phases={"create_intent","staging"}
             observe_phases={"start_intent","processing"}
             active=[x for x in rows if x["phase"] in active_phases]
+            staged_ids={x["id"] for x in active if x["phase"]=="staging" and not x["command"]}
+            self.preloaded={jid:seen for jid,seen in self.preloaded.items()
+                            if jid in staged_ids and time.monotonic()-seen<PRELOAD_RECHECK_SECONDS}
             counts=record.get("worker_counts",{})
             # Unknown remote work must not be treated as free capacity.
             known={"active_renders":sum(x["phase"] in {"start_intent","processing","staging"} for x in active),
@@ -191,14 +208,22 @@ class Scheduler:
                     self.cursor+=1
                     launch("observe",item,observe=True)
             if remote_ready and (pipeline or not self.flights):
-                uploading=next((x for x in active if x["phase"] in upload_phases and not x["command"]),None)
+                staged=[x for x in active if x["phase"] in upload_phases and not x["command"]]
+                renders=counts.get("active_renders")
+                slot_free=type(renders) is int and 0<=renders<limit
+                # Start the oldest staged job when a slot opens. When render
+                # slots are full, skip verified preloads so the second can upload.
+                uploading=next((x for x in staged if slot_free or x["id"] not in self.preloaded),None)
                 if uploading:
                     if available(uploading):launch("upload",uploading,admit=admit and matched)
-                elif admit and matched and (pipeline or not active) and not any(x["phase"] in upload_phases for x in active):
-                    # Max one preloaded job beyond render slots; bound output backlog.
+                elif admit and matched and (pipeline or not active):
+                    # Two staging/preload slots, independent of one/two renders.
+                    # Keep transfers serial and retain the output backlog bound.
                     outstanding=sum(x["phase"] in observe_phases|upload_phases for x in active)
+                    staging=sum(x["phase"] in upload_phases for x in active)
                     backlog=sum(x["phase"] in output_phases for x in active)
-                    if outstanding<limit+int(pipeline) and backlog<2:
+                    preload_limit=PRELOAD_JOBS if pipeline else 0
+                    if outstanding<limit+preload_limit and staging<PRELOAD_JOBS and backlog<2:
                         candidate=next((x for x in rows if available(x) and not x["command"] and x["state"]=="ready"
                                         and x["phase"] in (None,"new") and self.eligible(x)),None)
                         launch("upload",candidate,admit=True)
