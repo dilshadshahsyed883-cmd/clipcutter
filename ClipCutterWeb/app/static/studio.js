@@ -37,13 +37,26 @@
    $("add-range").onclick=()=>fields($("range-list"),["Start (s)","End (s)"],[0,2],1000);
    $("add-range").click();mode.onchange=sync;sync();
  }else $("add-region").onclick=()=>fields($("region-list"),["X","Y","Width","Height"],[0,0,.25,.25],32);
- let driveAudio="true";
+ let driveAudio="true", preferencesReady=kind!=="extractor", preferenceWrites=Promise.resolve();
+ function savePreferences(){
+   const value={cut_mode:form.elements.cut_mode.value,include_audio:driveAudio==="true"};
+   preferenceWrites=preferenceWrites.catch(()=>{}).then(()=>api("/extractor-preferences","POST",value)).catch(err=>{
+     status.textContent="Could not save extractor preferences: "+err.message;
+   });
+ }
+ if(kind==="extractor"){
+   form.elements.cut_mode.disabled=true;
+   form.elements.cut_mode.addEventListener("change",savePreferences);
+   form.elements.include_audio.addEventListener("change",()=>{
+     driveAudio=form.elements.include_audio.value;savePreferences();
+   });
+ }
  function syncSource(){
    let yt=false;try{yt=["www.youtube.com","youtube.com","m.youtube.com","youtu.be"].includes(new URL(form.elements.source.value.trim()).hostname);}catch{}
    if(kind==="extractor"){
      const audio=form.elements.include_audio;
-     if(yt){if(!audio.disabled)driveAudio=audio.value;audio.value="false";audio.disabled=true;}
-     else if(audio.disabled){audio.disabled=false;audio.value=driveAudio;}
+     audio.value=yt?"false":driveAudio;
+     audio.disabled=yt||!preferencesReady;
      $("source-note").hidden=!yt;
    }
  }
@@ -417,8 +430,11 @@
  async function queueCommand(action){if(queueBusy)return;queueBusy=true;$("queue-pause").disabled=$("queue-resume").disabled=true;try{const data=await api("/queue/"+action,"POST");queueBusy=false;queueState(data.paused);status.textContent=data.paused?"Queue paused; active work may finish.":"Queue resumed";}catch(err){status.textContent=err.message;}finally{queueBusy=false;await refresh();}}
  $("queue-pause").onclick=()=>queueCommand("pause");$("queue-resume").onclick=()=>queueCommand("resume");
  setView("new");
- if(kind==="extractor"){referenceBusy(true);api("/extractor-defaults").then(cfg=>{
+ if(kind==="extractor"){referenceBusy(true);Promise.all([api("/extractor-defaults"),api("/extractor-preferences")]).then(([cfg,prefs])=>{
    for(const k of ["output_folder","mode","threshold","scan_quality"])form.elements[k].value=cfg[k]??"";
+   form.elements.cut_mode.value=prefs.cut_mode;
+   driveAudio=String(prefs.include_audio);
+   preferencesReady=true;form.elements.cut_mode.disabled=false;syncSource();
    form.elements.mode.onchange();return loadLibrary();
  }).then(()=>{defaultsReady=true;referenceBusy(false);
  }).catch(err=>{status.textContent="Cannot load extractor settings or saved references: "+err.message+". Reload to retry.";});}
