@@ -327,6 +327,47 @@ class Tests(unittest.TestCase):
         self.worker.metrics["staging"]=None
         self.assertEqual(self.tick(100),"worker_busy")
         self.assertEqual(self.api.posts,[])
+
+    def test_fresh_group_passes_real_scheduler_and_lifecycle_construction(self):
+        import httpx
+        from app.modules.studio.scheduler import authorized
+        for name in ("clipcutter-gpu","clipcutter-gpu-fresh"):
+            with self.subTest(group=name):
+                cfg=GPUSettings(salad_organization="voice-generation",salad_project="default",
+                    salad_container_group=name,worker_gateway="https://fresh.salad.cloud")
+                path="/organizations/voice-generation/projects/default/containers/"+name
+                env={"CLIPCUTTER_SCHEDULER_ENABLED":"1","CLIPCUTTER_LIFECYCLE_ENABLED":"1",
+                     "CLIPCUTTER_APPROVED_OWNER":"owner","CLIPCUTTER_APPROVED_SALAD_GROUP":path,
+                     "CLIPCUTTER_APPROVED_WORKER_GATEWAY":"https://fresh.salad.cloud"}
+                requests=[]
+                def response(req):
+                    requests.append(req)
+                    return httpx.Response(200,json={"current_state":{"status":"stopped"}})
+                with patch.dict("os.environ",env,clear=True):
+                    self.assertTrue(authorized(self.store,cfg))
+                    api=SaladAPI(cfg,"synthetic-key",transport=httpx.MockTransport(response))
+                    try:
+                        self.assertEqual(api.group()["current_state"]["status"],"stopped")
+                        self.assertEqual([(r.method,r.url.path) for r in requests],[("GET","/api/public"+path)])
+                    finally:api.close()
+                    with patch.dict("os.environ",{"CLIPCUTTER_APPROVED_SALAD_GROUP":path+"-other"}):
+                        self.assertFalse(authorized(self.store,cfg))
+                        with self.assertRaises(LifecycleError):SaladAPI(cfg,"synthetic-key")
+
+    def test_lifecycle_never_contacts_unapproved_group_or_disabled_gate(self):
+        cfg=GPUSettings(salad_organization="voice-generation",salad_project="default",
+                        salad_container_group="clipcutter-gpu-fresh")
+        path="/organizations/voice-generation/projects/default/containers/"
+        env={"CLIPCUTTER_LIFECYCLE_ENABLED":"1","CLIPCUTTER_APPROVED_SALAD_GROUP":path+"clipcutter-gpu-fresh"}
+        for changes,key,group in (({},"",cfg.salad_container_group),
+                                  ({"CLIPCUTTER_LIFECYCLE_ENABLED":"0"},"key",cfg.salad_container_group),
+                                  ({"CLIPCUTTER_APPROVED_SALAD_GROUP":path+"concat-test-v1"},"key","concat-test-v1")):
+            with self.subTest(changes=changes,group=group),patch.dict("os.environ",env|changes,clear=True):
+                with patch("app.modules.studio.lifecycle.httpx.Client") as client:
+                    with self.assertRaises(LifecycleError):
+                        SaladAPI(cfg.model_copy(update={"salad_container_group":group}),key)
+                    client.assert_not_called()
+
     def test_live_gate_default_off(self):
         with patch.dict("os.environ",{},clear=True):
             with self.assertRaises(LifecycleError):SaladAPI(self.cfg,"x"*32)

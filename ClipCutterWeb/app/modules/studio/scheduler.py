@@ -6,10 +6,9 @@ One root-configured owner, one approved group, one worker. No implicit deploymen
 from concurrent.futures import ThreadPoolExecutor
 import fcntl
 import os
-import re
 import time
 from .store import Store,safe_dir
-from .gpu import GPUStore,group_path
+from .gpu import GPUStore,group_path,clipcutter_group_name
 from .dispatch import Dispatcher,WorkerClient,DispatchError
 from .lifecycle import Lifecycle,SaladAPI,LifecycleError
 from .eligibility import blocker
@@ -20,7 +19,7 @@ def authorized(store,cfg=None):
         os.environ.get("CLIPCUTTER_LIFECYCLE_ENABLED")=="1" and
         os.environ.get("CLIPCUTTER_APPROVED_OWNER","").casefold()==store.owner and
         bool(store.owner) and (cfg is None or (group_path(cfg)==os.environ.get("CLIPCUTTER_APPROVED_SALAD_GROUP") and
-        re.fullmatch(r"clipcutter-gpu(?:-[a-z0-9]+(?:-[a-z0-9]+)*)?",cfg.salad_container_group) and cfg.parallel in (1,2) and
+        clipcutter_group_name(cfg.salad_container_group) and cfg.parallel in (1,2) and
         cfg.worker_gateway==os.environ.get("CLIPCUTTER_APPROVED_WORKER_GATEWAY"))))
 
 POLICY_FIELDS={"auto_start","image_pull_threshold","image_pull_seconds",

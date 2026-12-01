@@ -11,7 +11,7 @@ import re
 import time
 from uuid import UUID
 import httpx
-from .gpu import SALAD_API, _salad_get, group_path, image_pull_percent, group_blocker, scheduled_scaling_disabled, status_view, cache_status, cached_status
+from .gpu import SALAD_API, _salad_get, group_path, image_pull_percent, group_blocker, scheduled_scaling_disabled, status_view, cache_status, cached_status, clipcutter_group_name
 from .store import safe_dir
 from .eligibility import blocker
 from .performance import record_startup
@@ -32,7 +32,7 @@ class SaladAPI:
         self.approved=os.environ.get("CLIPCUTTER_APPROVED_SALAD_GROUP","")
         self.image=True  # validate the live group against the trusted registry policy
         if (os.environ.get("CLIPCUTTER_LIFECYCLE_ENABLED")!="1" or not key or
-            not self.path or self.path!=self.approved or cfg.salad_container_group!="clipcutter-gpu"):
+            not self.path or self.path!=self.approved or not clipcutter_group_name(cfg.salad_container_group)):
             raise LifecycleError("Live lifecycle is not authorized")
         self.key=key
         self.client=httpx.Client(timeout=httpx.Timeout(8,connect=3),follow_redirects=False,trust_env=False,transport=transport)

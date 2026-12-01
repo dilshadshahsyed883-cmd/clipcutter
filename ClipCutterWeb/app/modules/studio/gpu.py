@@ -100,6 +100,11 @@ def group_blocker(group, approved_image=None):
             return "untrusted_gpu_image"
     return None
 
+def clipcutter_group_name(name):
+    """Dedicated ClipCutter family; exact root-approved destination is checked separately."""
+    return (isinstance(name,str) and len(name)<=63 and
+            re.fullmatch(r"clipcutter-gpu(?:-[a-z0-9]+(?:-[a-z0-9]+)*)?",name) is not None)
+
 def group_path(cfg):
     names = (cfg.salad_organization, cfg.salad_project, cfg.salad_container_group)
     return "/organizations/{}/projects/{}/containers/{}".format(*names) if all(names) else None

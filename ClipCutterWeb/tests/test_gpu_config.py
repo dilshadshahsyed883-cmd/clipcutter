@@ -18,6 +18,14 @@ class GPUContractTests(unittest.TestCase):
         for image in (None,repo+":latest",repo+"-fake@sha256:"+"2"*64,"docker.io/other/image:latest"):
             self.assertEqual(group_blocker({**group,"container":{"image":image}},old),"untrusted_gpu_image")
 
+
+    def test_clipcutter_group_family_is_bounded_and_shared(self):
+        from app.modules.studio.gpu import clipcutter_group_name
+        for name in ("clipcutter-gpu","clipcutter-gpu-fresh","clipcutter-gpu-duplicate"):
+            self.assertTrue(clipcutter_group_name(name))
+        for name in (None,"concat-test-v1","clipcutter-gpufresh","clipcutter-gpu-","clipcutter-gpu--fresh","clipcutter-gpu-"+("a"*60)):
+            self.assertFalse(clipcutter_group_name(name))
+
     def test_defaults_and_units(self):
         cfg=GPUSettings()
         self.assertEqual((cfg.auto_start,cfg.image_pull_threshold,cfg.image_pull_seconds,cfg.salad_max_reallocations,cfg.salad_reallocate_cooldown),(False,8,20,3,30))
