@@ -37,6 +37,27 @@ class DefaultsStore:
             c.execute("INSERT INTO extractor_defaults VALUES(1,?) ON CONFLICT(id) DO UPDATE SET settings=excluded.settings",(value.model_dump_json(),))
         return value
 
+class ExtractorPreferences(Strict):
+    cut_mode: Literal["accurate","copy","smart"] = "copy"
+    include_audio: bool = True
+
+class PreferencesStore:
+    """Persist the user's selections separately from GPU/admin defaults."""
+    def __init__(self,store):
+        self.store=store
+        with store.connect() as c:
+            c.execute("CREATE TABLE IF NOT EXISTS extractor_preferences (id INTEGER PRIMARY KEY CHECK(id=1), settings TEXT NOT NULL)")
+
+    def get(self):
+        with self.store.connect() as c:
+            row=c.execute("SELECT settings FROM extractor_preferences WHERE id=1").fetchone()
+        return ExtractorPreferences.model_validate_json(row[0]) if row else ExtractorPreferences()
+
+    def save(self,value:ExtractorPreferences):
+        with self.store.connect() as c:
+            c.execute("INSERT INTO extractor_preferences VALUES(1,?) ON CONFLICT(id) DO UPDATE SET settings=excluded.settings",(value.model_dump_json(),))
+        return value
+
 def fixed_request(req:JobRequest):
     """Enforce the new web request policy without rewriting saved jobs."""
     if not isinstance(req.settings,Extractor):
