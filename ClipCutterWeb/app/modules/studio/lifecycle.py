@@ -227,6 +227,12 @@ class Lifecycle:
                     latest=self._work()
                     if latest["intake"] or latest["busy"] or (manual!="stop" and not latest["empty"]):return done("draining")
                     if not zero_metrics(self.worker.capabilities()):return done("worker_busy")
+                    # Match Concat: refresh group immediately before a Stop POST.
+                    final_group=self.api.group()
+                    final_reason=group_blocker(final_group,self.api.image)
+                    if final_reason:return done(final_reason)
+                    if final_group.get("pending_change") or final_group.get("current_state",{}).get("status")!="running":
+                        return done("group_change_pending")
                     r["stop_intent"]=True;self.idle_since=None
                     return self._post(r,"stop")
                 if paused:return done("ready_dispatch_blocked")
@@ -244,7 +250,7 @@ class Lifecycle:
             if progress>=self.cfg.image_pull_threshold:r["accepted"]=True
             if r["accepted"]:return done("downloading_healthy")
             if now-r["download_since"]<self.cfg.image_pull_seconds:return done("checking_download")
-            if manual or not self.cfg.auto_start or paused or work["intake"] or work["busy"]:return done("slow_download_no_reallocation")
+            if manual or not self.cfg.auto_start or paused or work["intake"] or work["hard_busy"]:return done("slow_download_no_reallocation")
             key=ident+"/"+transition
             if key in r.get("reallocated",[]):return done("waiting_for_reallocation")
             if now<r.get("cooldown_until",0):return done("reallocation_cooldown")
@@ -263,7 +269,7 @@ class Lifecycle:
             if confirmed>=self.cfg.image_pull_threshold:
                 r["accepted"]=True;return done("downloading_healthy")
             latest=self._work()
-            if latest["intake"] or latest["busy"]:return done("waiting_for_drive_or_reconciliation")
+            if latest["intake"] or latest["hard_busy"]:return done("waiting_for_drive_or_reconciliation")
             # Keep complete journal for this group. Refuse mutation instead of dropping old entries.
             actions=r.setdefault("reallocated",[])
             if len(actions)>=4096:return done("journal_capacity_reconcile")
