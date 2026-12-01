@@ -53,8 +53,10 @@ class StudioLayoutTests(unittest.TestCase):
         self.assertNotIn("<h2>GPU Config</h2>",html)
         self.assertNotIn('id="intake-capability"',html)
         self.assertGreater(html.index('id="gpu-capability"'),html.index("Worker status"))
-        for action in ("start","stop","pause","resume","retry"):
+        for action in ("start","stop"):
             self.assertIn('id="gpu-'+action+'" disabled',html)
+        for action in ("pause","resume","retry"):
+            self.assertNotIn('id="gpu-'+action+'"',html)
 
     def test_cached_gpu_status_does_not_flash_loading_or_rebuild_unchanged_rows(self):
         js=(ROOT/"app/static/gpu.js").read_text()
