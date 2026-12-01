@@ -70,19 +70,18 @@
   }
   function controls(cfg){
     const enabled=cfg.dispatch_enabled===true,s=cfg.scheduler||{};
-    for(const action of ["start","stop","retry","pause","resume"]){
-      const queueAction=action==="pause"||action==="resume";
-      const disabled=acting||(!queueAction&&!enabled)||(["start","stop"].includes(action)&&cfg.auto_start)||(action==="pause"&&s.paused)||(action==="resume"&&(!s.paused||s.action==="stop"));
+    for(const action of ["start","stop","retry"]){
+      const disabled=acting||!enabled||(["start","stop"].includes(action)&&cfg.auto_start);
       if(action==="start"){startConfigDisabled=disabled||s.action==="start";updateStart();}
       else setDisabled("gpu-"+action,disabled);
     }
     setText("gpu-capability",(enabled?"Scheduler enabled":"Scheduler gated")+" · Queue: "+(s.paused?"Paused":"Active")+" · "+(s.status||"offline"));
     $("gpu-capability").title=cfg.message;
   }
-  for(const action of ["start","stop","retry","pause","resume"]){
+  for(const action of ["start","stop","retry"]){
     $("gpu-"+action).onclick=async()=>{
       if(acting||(action==="start"&&$("gpu-start").disabled))return;acting=true;
-      for(const name of ["start","stop","retry","pause","resume"])$("gpu-"+name).disabled=true;
+      for(const name of ["start","stop","retry"])$("gpu-"+name).disabled=true;
       try{await api("/actions/"+action,"POST");if(action==="start")startConfigDisabled=true;$("gpu-action-status").textContent="Action accepted.";}
       catch(e){$("gpu-action-status").textContent=e.message;}
       finally{acting=false;try{controls(await api("/config"));}catch(e){startConfigDisabled=true;updateStart();$("gpu-action-status").textContent=e.message;}}
@@ -202,7 +201,7 @@
     void proxyAction(()=>api("/youtube-proxy/profiles","POST",data));
   });
   api("/youtube-proxy").then(state=>{applyProxy(state);proxyFields.disabled=false;}).catch(error=>setText("proxy-status",error.message));
-  const timer=setInterval(async()=>{if(!document.hidden&&!saving){try{controls(await api("/config"));}catch(e){startConfigDisabled=true;for(const a of ["start","stop","retry","pause","resume"])$("gpu-"+a).disabled=true;}}},10000);
+  const timer=setInterval(async()=>{if(!document.hidden&&!saving){try{controls(await api("/config"));}catch(e){startConfigDisabled=true;for(const a of ["start","stop","retry"])$("gpu-"+a).disabled=true;}}},10000);
   const statusTimer=setInterval(()=>refreshStatus(false),10000);
   window.addEventListener("pagehide",()=>{clearInterval(timer);clearInterval(statusTimer);},{once:true});
 })();
