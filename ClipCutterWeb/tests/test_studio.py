@@ -149,9 +149,8 @@ class StudioWebTests(unittest.TestCase):
         csrf=self._signed_in()
         job=self._post(API+"/requests",csrf,request()).json()
         path=API+"/requests/"+job["id"]+"/batch-name"
-        headers={"X-CSRF-Token":csrf}
-        # Existing CSRF helper supplies the same headers used for POST.
-        self.assertEqual(self.client.patch(path,json={"name":"Renamed"},headers={"X-CSRF-Token":"invalid"}).status_code,403)
+        headers={"X-CSRF-Token":csrf,"Origin":test_admin_security.ORIGIN}
+        self.assertEqual(self.client.patch(path,json={"name":"Renamed"},headers={"X-CSRF-Token":"invalid","Origin":test_admin_security.ORIGIN}).status_code,403)
         response=self.client.patch(path,json={"name":"Renamed"},headers=headers)
         self.assertEqual(response.status_code,200,response.text)
         self.assertEqual(self.client.get(API+"/requests?kind=extractor").json()["requests"][0]["batch_name"],"Renamed")
