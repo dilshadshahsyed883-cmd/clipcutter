@@ -116,6 +116,6 @@ class JobRequest(Strict):
             raise ValueError("Choose Drive or uploaded references, not both")
         if isinstance(self.settings,Extractor) and self.settings.mode=="manual" and self.input.source_kind not in ("video","youtube"):
             raise ValueError("Manual ranges require a single video source")
-        if isinstance(self.settings,Extractor) and self.input.source_kind=="youtube" and self.settings.include_audio:
-            raise ValueError("YouTube staged input is video-only")
+        # VPS intake verifies the requested audio streams before staging;
+        # YouTube provenance does not imply a video-only staged file.
         return self
