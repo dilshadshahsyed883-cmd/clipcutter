@@ -449,7 +449,7 @@
          title.title="Request ID: "+job.id;
          const detail=put("p",label.charAt(0).toUpperCase()+label.slice(1)+(job.state!=="completed"&&job.progress!==null?" · "+job.progress+"%":""));
          detail.className="studio-note";info.append(title,detail);
-         if(job.state!=="completed"&&job.message){const message=put("p",queueGroup==="deploying"&&job.state==="ready"&&job.message.startsWith("Waiting for GPU:")?"Deploying":job.message);message.className="studio-note";info.append(message);}
+         if(job.state!=="completed"&&job.message){const message=put("p",job.state==="ready"&&job.message.startsWith("Waiting for GPU:")?queueJobStatus(job.message):job.message);message.className="studio-note";info.append(message);}
          tr.append(info);
        }else{[job.id.slice(0,8),gpuUploading?(job.progress===100?"GPU input ready":"Uploading to GPU"):job.state.replaceAll("_"," "),job.progress===null?"—":job.progress+"%",job.message].forEach(t=>tr.append(put("td",t)));}
        const actions=document.createElement(kind==="extractor"?"div":"td");if(kind==="extractor"){actions.className="studio-actions studio-queue-job-actions";actions.append(button("Rename",()=>openBatchRename(job)));}if(kind!=="extractor"||job.state==="completed")actions.append(button("Outputs",()=>showOutputs(job.id)));
@@ -473,7 +473,11 @@
  }
  let queueBusy=false, queueConfig=null, queueGroup=null, queueJobs=[];
  const gpuAPI=(path,method="GET")=>api(path,method,undefined,"/api/v1/gpu");
- function queueState(paused,jobs=queueJobs){
+ function queueJobStatus(message){
+    if(message==="Waiting for GPU: queue_paused"||queueConfig?.scheduler?.paused)return "Queue Paused";
+    return queueConfig?.scheduler?.display_status||"Waiting for GPU";
+  }
+  function queueState(paused,jobs=queueJobs){
    queueJobs=jobs;
    $("queue-pause").disabled=queueBusy||paused;
    $("queue-resume").disabled=queueBusy||!paused||queueConfig?.scheduler?.action==="stop";
@@ -494,12 +498,8 @@
    queueConfig=results[0].status==="fulfilled"?results[0].value:null;
    const worker=results[1].status==="fulfilled"?results[1].value:null;
    queueGroup=worker?.status??null;
-   const inst=worker?.instances?.[0];
-   const progress=inst?.pulling_progress;
-   $("queue-worker-status").textContent=queueGroup==="deploying"?"Deploying":queueConfig?
-     (queueConfig.auto_start?"Automatic":"Manual")+" · "+(queueConfig.scheduler?.online?(queueConfig.scheduler.status||"unknown").replaceAll("_"," "):"scheduler offline")+" · "+(queueGroup??"worker status unavailable")+(progress!=null?" · image "+Number(progress).toFixed(1).replace(/\.0$/,"")+"%":""):
-     "Worker configuration unavailable";
-   queueState(queueConfig?.scheduler?.paused??paused,jobs);
+   $("queue-worker-status").textContent=queueConfig?(queueConfig.scheduler?.display_status||"Checking Worker"):"Worker configuration unavailable";
+    queueState(queueConfig?.scheduler?.paused??paused,jobs);
  }
  async function queueCommand(action){if(queueBusy)return;queueBusy=true;$("queue-pause").disabled=$("queue-resume").disabled=true;try{const data=await api("/queue/"+action,"POST");queueBusy=false;queueState(data.paused);status.textContent=data.paused?"Queue paused; active work may finish.":"Queue resumed";}catch(err){status.textContent=err.message;}finally{queueBusy=false;await refresh();}}
  $("queue-pause").onclick=()=>queueCommand("pause");$("queue-resume").onclick=()=>queueCommand("resume");
