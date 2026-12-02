@@ -1,6 +1,6 @@
 """ClipCutter-only lifecycle controller, adapted from Concat's journaled rules.
 
-Internal tick API, not started by the web process. No paid operations without a
+Shared scheduler and authenticated direct manual control. No paid operations without a
 root-approved deployment, exact dedicated group and trusted immutable image reference.
 """
 from datetime import datetime
@@ -19,7 +19,7 @@ from .performance import record_startup
 class LifecycleError(RuntimeError):pass
 
 START_CONFIRMATION_SECONDS=300
-MANUAL_OBSERVE_SECONDS=15
+STOPPED_OBSERVE_SECONDS=15
 
 class MutationRejected(LifecycleError):
     def __init__(self,status_code):
@@ -129,11 +129,9 @@ class Lifecycle:
             self.cfg.auto_start and not paused and work["eligible"] and not work["intake"])
         if self.confirmed_stopped and not wake:
             view=cached_status(self.store,self.api.path)
-            # Like Concat, Manual mode observes an externally started worker
-            # when verified work is waiting, but never starts it automatically.
-            manual_observe=(not self.cfg.auto_start and not paused and work["eligible"] and
-                            now>=r.get("last_group_poll",0)+MANUAL_OBSERVE_SECONDS)
-            if view.get("status")=="stopped" and not manual_observe:
+            # Periodically observe even empty or paused queues in both modes.
+            observe_due=now>=r.get("last_group_poll",0)+STOPPED_OBSERVE_SECONDS
+            if view.get("status")=="stopped" and not observe_due:
                 reason=view.get("group_blocker")
                 if reason:return done(reason)
                 if paused or work["intake"]:return done("waiting_for_drive_or_reconciliation")
@@ -155,7 +153,21 @@ class Lifecycle:
                                     and reason is None)
             if reason:return done(reason)
             if group.get("pending_change"):return done("group_change_pending")
+            current=group.get("current_state",{})
+            stamp=str(current.get("finish_time") or current.get("start_time") or current.get("update_time") or "")
+            previous=r.get("observed_group_state")
+            previous_stamp=r.get("observed_group_stamp")
+            changed=bool(previous and (state!=previous or (stamp and previous_stamp and stamp!=previous_stamp)))
+            r.update(observed_group_state=state,observed_group_stamp=stamp)
             if state=="stopped":
+                # An observed live/deploying lifecycle followed by a fresh stop
+                # is not the original ambiguous start; close the old journal.
+                if changed and previous!="stopped" and manual!="stop" and not r.get("stop_intent"):
+                    for key in ("start_intent","start_requested_at","mutation_error"):
+                        r.pop(key,None)
+                    r.update(instance=None,latest_update=None,download_transition=None,
+                             download_since=None,attempts=0,accepted=False,progress=None)
+                    r.pop("retry_after",None);r.pop("cooldown_until",None)
                 # A fresh, valid stopped group with no pending change satisfies
                 # a manual Stop even if an earlier Start never reached ready.
                 r.update(accepted=False,progress=None,worker_counts={},pipeline_version=None,concurrency=1)
@@ -190,12 +202,22 @@ class Lifecycle:
                     r.pop("start_intent",None);r.pop("start_requested_at",None);return done("waiting_for_drive_or_reconciliation")
                 return self._post(r,"start")
             if state not in ("running","deploying"):return done("waiting_for_group")
-            if r.get("stop_intent"):return done("stop_pending_confirmation")
+            # A fresh live lifecycle confirms the start even before worker health.
+            if r.get("start_intent"):
+                r["start_intent"]=False
+                r.pop("mutation_error",None)
+            if r.get("stop_intent") and changed and previous=="running" and stamp and previous_stamp:
+                # Provider reports a new lifecycle timestamp; old Stop is superseded.
+                r.pop("stop_intent",None);r.pop("mutation_error",None)
             instances=self.api.instances()
             if not isinstance(instances,list):return done("waiting_for_instance")
             cache_status(self.store,self.api.path,status_view(group,self.api.image,instances),observed)
             if len(instances)!=1:return done("waiting_for_instance")
             inst=instances[0];ident=identity(inst)
+            if r.get("stop_intent"):
+                if r.get("instance") and r["instance"]!=ident and state=="running":
+                    r.pop("stop_intent",None);r.pop("mutation_error",None)
+                else:return done("stop_pending_confirmation")
             if ident!=r.get("instance"):
                 r.update(instance=ident,latest_update=None,download_transition=None,download_since=None,accepted=False,progress=None)
             stage=str(inst.get("state") or "").lower()
@@ -211,7 +233,7 @@ class Lifecycle:
                 r.update(accepted=True,progress=100)
             if stage=="running" and inst.get("ready") is True:
                 caps=self.worker.capabilities() # authenticated worker source identity + protocol + health
-                record_startup(self.store,caps,now,r.get("start_requested_at") if r.get("start_intent") else None)
+                record_startup(self.store,caps,now,r.get("start_requested_at"))
                 r.pop("start_requested_at",None)
                 r.pop("mutation_error",None)
                 r.update(start_intent=False,attempts=0,accepted=True,progress=100,

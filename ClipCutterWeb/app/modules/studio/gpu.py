@@ -116,6 +116,10 @@ def worker_display_status(control,record,view,cfg,now):
     stage=view.get("status")
     if not control.get("online"):
         return "Scheduler offline"
+    # A fresh settled provider stop is the power state, even while the
+    # independent production queue is paused or has inputs waiting.
+    if stage=="stopped" and kind in ("manual_mode","idle_stopped","stopped","waiting_for_drive_or_reconciliation","queue_paused"):
+        return "Stopped"
     labels={
         "start_pending_confirmation":"Starting Worker – Waiting for confirmation",
         "start_requested":"Starting Worker",
@@ -137,7 +141,7 @@ def worker_display_status(control,record,view,cfg,now):
         "dispatch_active":"Running",
         "idle_stopped":"Stopped",
         "stopped":"Stopped",
-        "manual_mode":"Manual mode – Waiting for worker",
+        "manual_mode":"Stopped",
         "recheck_requested":"Checking Worker",
         "queue_paused":"Queue Paused",
         "start_confirmation_timed_out":"Worker start confirmation timed out – Retry required",
@@ -222,6 +226,8 @@ class GPUStore:
                 status_cache_table(con)
                 con.execute("DELETE FROM gpu_status_cache")
             con.execute("INSERT INTO gpu_config VALUES(1,?,?,?) ON CONFLICT(id) DO UPDATE SET settings=excluded.settings,salad_key=excluded.salad_key,worker_key=excluded.worker_key", (cfg.model_dump_json(), key, worker))
+            if old_cfg.auto_start!=cfg.auto_start and con.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='scheduler_control'").fetchone():
+                con.execute("UPDATE scheduler_control SET action=NULL WHERE id=1")
         return self.public()
 
 def _salad_get(client, path, key):

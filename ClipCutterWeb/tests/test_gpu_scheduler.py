@@ -47,42 +47,41 @@ class SchedulerControlTests(unittest.TestCase):
         with patch.dict(os.environ,{},clear=True):
             self.assertFalse(authorized(self.store,self.cfg))
             with self.assertRaises(LifecycleError):self.c.command("start",self.cfg)
-    def test_durable_commands(self):
+    def test_direct_commands_and_independent_queue_pause(self):
         env={"CLIPCUTTER_SCHEDULER_ENABLED":"1","CLIPCUTTER_LIFECYCLE_ENABLED":"1","CLIPCUTTER_APPROVED_OWNER":"owner",
           "CLIPCUTTER_APPROVED_SALAD_GROUP":"/organizations/voice-generation/projects/default/containers/clipcutter-gpu",
           "CLIPCUTTER_APPROVED_WORKER_GATEWAY":"https://example.salad.cloud"}
-        with patch.dict(os.environ,env,clear=True):
-            self.assertTrue(authorized(self.store,self.cfg))
+        from test_gpu_lifecycle import Worker
+        api=FakeSalad();api.close=lambda:None
+        worker=Worker();worker.close=lambda:None
+        with patch.dict(os.environ,env,clear=True), patch("app.modules.studio.scheduler.GPUStore") as gpu, patch(
+                "app.modules.studio.scheduler.SaladAPI",return_value=api), patch(
+                "app.modules.studio.scheduler.WorkerClient",return_value=worker):
+            gpu.return_value.snapshot.return_value=(self.cfg,"key","token")
             with self.assertRaises(LifecycleError):self.c.command("start",self.cfg)
-            self.c.mark("ready")
-            self.assertEqual(self.c.command("start",self.cfg)["action"],"start")
-            self.c.mark("ready","start")
-            self.assertTrue(self.c.command("pause",self.cfg)["paused"])
-            self.assertTrue(Control(self.store).snapshot()["paused"])
-            self.assertFalse(self.c.command("resume",self.cfg)["paused"])
-            self.assertTrue(self.c.command("stop",self.cfg)["paused"])
-            with self.assertRaises(LifecycleError):self.c.command("resume",self.cfg)
-            self.assertEqual(self.c.command("retry",self.cfg)["action"],"stop")
-            self.c.mark("stopped","stop")
-            self.assertIsNone(self.c.snapshot()["action"])
-
-    def test_manual_power_controls_keep_queue_pause_and_stop_supersedes_start(self):
-        env={"CLIPCUTTER_SCHEDULER_ENABLED":"1","CLIPCUTTER_LIFECYCLE_ENABLED":"1","CLIPCUTTER_APPROVED_OWNER":"owner",
-          "CLIPCUTTER_APPROVED_SALAD_GROUP":"/organizations/voice-generation/projects/default/containers/clipcutter-gpu",
-          "CLIPCUTTER_APPROVED_WORKER_GATEWAY":"https://example.salad.cloud"}
-        with patch.dict(os.environ,env,clear=True):
             self.c.mark("stopped")
+            self.assertIsNone(self.c.command("start",self.cfg)["action"])
+            self.assertEqual(api.posts,[("start",None)])
+            self.c.command("start",self.cfg)
+            self.assertEqual(api.posts,[("start",None)])
+            self.assertFalse(self.c.snapshot()["paused"])
             self.c.set_paused(True)
-            start=self.c.command("start",self.cfg)
-            self.assertTrue(start["paused"])
-            self.assertEqual(start["action"],"start")
-            self.assertEqual(self.c.set_paused(True)["action"],"start")
-            stop=self.c.command("stop",self.cfg)
-            self.assertTrue(stop["paused"])
-            self.assertEqual(stop["action"],"stop")
-            with self.assertRaises(LifecycleError):self.c.command("start",self.cfg)
-            self.c.mark("stopped","stop")
-            self.assertTrue(self.c.command("start",self.cfg)["paused"])
+            api.state="running";api.item.update(state="running",ready=True)
+            worker.metrics["active_renders"]=1
+            with self.assertRaises(LifecycleError):self.c.command("stop",self.cfg)
+            self.assertIsNone(self.c.snapshot()["action"])
+            worker.metrics["active_renders"]=0
+            self.assertEqual(self.c.command("stop",self.cfg)["status"],"stop_pending_confirmation")
+            self.assertTrue(self.c.snapshot()["paused"])
+            self.assertFalse(self.c.command("resume",self.cfg)["paused"])
+            self.assertEqual(api.posts,[("start",None),("stop",None)])
+            self.assertIsNone(self.c.command("retry",self.cfg)["action"])
+
+    def test_legacy_action_cannot_block_pause_resume(self):
+        with self.store.connect() as c:
+            c.execute("UPDATE scheduler_control SET action='stop',paused=1 WHERE id=1")
+        self.assertFalse(self.c.set_paused(False)["paused"])
+        self.assertIsNone(self.c.snapshot()["action"])
 
 class PipelineLaneTests(unittest.TestCase):
     def setUp(self):

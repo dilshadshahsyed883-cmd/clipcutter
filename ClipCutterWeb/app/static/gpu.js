@@ -28,13 +28,14 @@
   function workerButtons(status,pending,enabled,busy,fresh){
     if(!enabled||busy||!fresh||pending==="stop"||status==="stopping")return {start:false,stop:false};
     if(!["stopped","running","deploying","starting"].includes(status))return {start:false,stop:false};
-    if(pending==="start")return {start:false,stop:true};
-    return {start:status==="stopped",stop:["running","deploying","starting"].includes(status)};
+    if(pending==="start")return {start:false,stop:false};
+    return {start:status==="stopped",stop:status==="running"};
   }
   function updatePower(){
     const s=powerConfig?.scheduler||{},age=Date.now()/1000-workerObservedAt;
     const fresh=workerObservedAt!==null&&age>=-10&&age<90;
-    const state=workerButtons(workerGroupStatus,s.action,powerConfig?.dispatch_enabled===true&&!powerConfig.auto_start,acting||saving,fresh);
+    const pending=s.status==="stop_pending_confirmation"?"stop":s.status==="start_pending_confirmation"?"start":null;
+    const state=workerButtons(workerGroupStatus,pending,powerConfig?.dispatch_enabled===true&&!powerConfig.auto_start,acting||saving,fresh);
     setDisabled("gpu-start",!state.start);setDisabled("gpu-stop",!state.stop);
   }
   function spin(el,label){const old=el.textContent;el.setAttribute("aria-busy","true");el.textContent=label;el.disabled=true;return ()=>{el.removeAttribute("aria-busy");el.textContent=old;};}
@@ -95,10 +96,10 @@
       try{
         const state=await api("/actions/"+action,"POST");
         powerConfig={...powerConfig,scheduler:state};
-        $("gpu-action-status").textContent="Action accepted.";
+        $("gpu-action-status").textContent=state.display_status||((state.status||"Worker request sent").replaceAll("_"," "));
       }catch(e){$("gpu-action-status").textContent=e.message;}
       finally{
-        try{controls(await api("/config"));await refreshStatus(false);}
+        try{controls(await api("/config"));await refreshStatus(true);}
         catch(e){powerConfig=null;workerGroupStatus=null;$("gpu-action-status").textContent=e.message;}
         finally{acting=false;done();updatePower();}
       }

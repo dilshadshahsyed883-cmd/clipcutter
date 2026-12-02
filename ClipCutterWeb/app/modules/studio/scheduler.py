@@ -54,36 +54,53 @@ class Control:
         """Owner queue control, independent of paid GPU authorization."""
         with self.store.admission(),self.store.connect() as c:
             c.execute("BEGIN IMMEDIATE")
-            row=c.execute("SELECT action FROM scheduler_control WHERE id=1").fetchone()
-            if not paused and row["action"]=="stop":raise LifecycleError("Stop confirmation pending")
-            c.execute("UPDATE scheduler_control SET paused=? WHERE id=1",(int(paused),))
+            c.execute("UPDATE scheduler_control SET paused=?,action=NULL WHERE id=1",(int(paused),))
         return self.snapshot()
     def command(self,action,cfg):
         if action in ("pause","resume"):return self.set_paused(action=="pause")
         if not authorized(self.store,cfg):raise LifecycleError("Scheduler activation gate closed")
-        with self.store.admission(),self.store.connect() as c:
-            c.execute("BEGIN IMMEDIATE")
-            row=c.execute("SELECT * FROM scheduler_control WHERE id=1").fetchone()
-            if not 0<=time.time()-row["heartbeat"]<90:raise LifecycleError("Scheduler offline")
-            pending=row["action"]
-            if action in ("start","stop"):
-                if cfg.auto_start:raise LifecycleError("Select Manual mode first")
-                # Worker power and Production pause are independent, as in Concat.
-                # Stop may supersede a pending Start; never supersede a pending Stop.
-                if pending and pending!=action and action!="stop":raise LifecycleError("Wait for pending worker action")
-                c.execute("UPDATE scheduler_control SET paused=CASE WHEN ?='stop' THEN 1 ELSE paused END,action=? WHERE id=1",(action,action))
-            elif action=="pause":
-                c.execute("UPDATE scheduler_control SET paused=1 WHERE id=1")
-            elif action=="resume":
-                if pending=="stop":raise LifecycleError("Stop confirmation pending")
-                c.execute("UPDATE scheduler_control SET paused=0 WHERE id=1")
-            elif action=="retry":
-                # Retry requests a fresh observation. Lifecycle may authorize a new
-                # Start only after timeout and confirmed stopped/no pending change;
-                # never discard job attempts or bypass the admission gates.
-                c.execute("UPDATE scheduler_control SET status='recheck_requested' WHERE id=1")
-            else:raise LifecycleError("Unknown scheduler command")
-        return self.snapshot()
+        with self.store.admission():
+            # Re-read under the same admission lock used by config and dispatch.
+            latest,key,token=GPUStore(self.store).snapshot()
+            if latest!=cfg or not authorized(self.store,latest):raise LifecycleError("Configuration changed; retry")
+            row=self.snapshot()
+            if not row["online"]:raise LifecycleError("Scheduler offline")
+            with self.store.connect() as c:
+                c.execute("UPDATE scheduler_control SET action=NULL WHERE id=1")
+                if action=="retry":
+                    c.execute("UPDATE scheduler_control SET status='recheck_requested' WHERE id=1")
+            if action=="retry":return self.snapshot()
+            if action not in ("start","stop"):raise LifecycleError("Unknown scheduler command")
+            if cfg.auto_start:raise LifecycleError("Select Manual mode first")
+            if not key or not token:raise LifecycleError("Configure Salad and worker credentials first")
+            api=SaladAPI(cfg,key)
+            try:
+                try:worker=WorkerClient(cfg.worker_gateway,token,key,None)
+                except DispatchError as exc:raise LifecycleError("Worker configuration is not authorized") from exc
+                try:
+                    life=Lifecycle(self.store,cfg,api,worker)
+                    state=life.tick(paused=row["paused"],manual=action,force=True)
+                    record=life.snapshot()
+                finally:worker.close()
+            finally:api.close()
+            # Do not impersonate the scheduler heartbeat. Only publish the
+            # immediate outcome, leaving provider confirmation to observation.
+            with self.store.connect() as c:
+                now=time.time()
+                c.execute("UPDATE scheduler_control SET status=?,action=NULL WHERE id=1",(state,))
+                c.execute("""INSERT INTO scheduler_status_age VALUES(1,?,?) ON CONFLICT(id)
+                    DO UPDATE SET kind=excluded.kind,since=excluded.since WHERE scheduler_status_age.kind!=excluded.kind""",
+                    (state,now))
+            if record.get("mutation_error",{}).get("action")==action:
+                raise LifecycleError("Salad request could not be confirmed; refresh worker status")
+            allowed={"start":{"start_pending_confirmation","ready","ready_dispatch_blocked","worker_busy",
+                               "waiting_for_instance","health_check_passed","checking_download","downloading_healthy",
+                               "slow_download_no_reallocation","waiting_for_allocating"},
+                     "stop":{"stop_pending_confirmation","stopped"}}
+            if state not in allowed[action]:
+                raise LifecycleError("Worker action not performed: "+state.replace("_"," "))
+            return self.snapshot()
+
     def mark(self,status,clear=None):
         with self.store.connect() as c:
             now=time.time()
@@ -100,6 +117,7 @@ class Scheduler:
         self.flights={};self.cursor=0;self.closing=False
         self.preloaded={};self.preload_instance=None
         self.last_error=None;self.last_error_until=0
+        self.live_config=None
     def close(self):
         self.closing=True
         self.pool.shutdown(wait=True)
@@ -149,10 +167,19 @@ class Scheduler:
         self._reap()
         self.store.finalize_queued_cancellations()
         with self.store.admission():
-            controls=self.control.snapshot();paused=controls["paused"];action=controls["action"]
-            state=self.lifecycle.tick(paused=paused,manual=action,force=controls["status"]=="recheck_requested")
-            clear=action if (action=="start" and state in ("ready","ready_dispatch_blocked","worker_busy") or
-                             action=="stop" and state=="stopped") else None
+            if self.live_config is not None:
+                gpu,key,token=self.live_config
+                updated,new_key,new_token=gpu.snapshot()
+                if (new_key,new_token)!=(key,token) or not policy_only_change(self.cfg,updated) or not authorized(self.store,updated):
+                    self.control.mark("configuration_changed_restart_required")
+                    return "configuration_changed_restart_required"
+                if updated!=self.cfg:
+                    self.cfg=updated;self.lifecycle.cfg=updated;self.lifecycle.idle_since=None
+            controls=self.control.snapshot();paused=controls["paused"]
+            # Discard pre-upgrade queued commands, never execute them later.
+            if controls["action"] is not None:
+                with self.store.connect() as c:c.execute("UPDATE scheduler_control SET action=NULL WHERE id=1")
+            state=self.lifecycle.tick(paused=paused,force=controls["status"]=="recheck_requested")
             record=self.lifecycle.snapshot()
             capacity=record.get("concurrency",1)
             pipeline=record.get("pipeline_version")==1
@@ -166,7 +193,7 @@ class Scheduler:
             instance=record.get("instance")
             if not remote_ready or instance!=self.preload_instance:self.preloaded.clear()
             self.preload_instance=instance
-            admit=not paused and action is None and state in ("ready","worker_busy") and supported
+            admit=not paused and state in ("ready","worker_busy") and supported
             rows=self._jobs()
             local=[x for x in rows if local_row(x)]
             rows=[x for x in rows if not local_row(x)]
@@ -192,10 +219,10 @@ class Scheduler:
             # Independent CPU lane; never occupies GPU render slots.
             cpu=next((x for x in local if available(x) and
                 (x["command"] or x["phase"] in ("vps_processing","vps_delivering") or
-                 (not paused and action!="stop" and x["state"]=="ready" and self.eligible(x)))),None)
+                 (not paused and x["state"]=="ready" and self.eligible(x)))),None)
             if cpu and "vps" not in self.flights:
                 self.flights["vps"]=(cpu["id"],self.pool.submit(self.dispatch.tick,cpu["id"],
-                    allow_start=not paused and action!="stop",allow_during_intake=True))
+                    allow_start=not paused,allow_during_intake=True))
                 occupied.add(cpu["id"])
             # One download lane, one polling/control lane, one upload/start lane.
             # A legacy worker remains serial; existing jobs still reconcile while paused.
@@ -249,7 +276,7 @@ class Scheduler:
                     "worker_unknown_remote_work" if admit and not matched else state)
             if remote_ready and self.last_error and time.monotonic()<self.last_error_until:status=self.last_error
             elif remote_ready and any(lane not in ("vps","approval","cleanup") for lane in self.flights):status="pipeline_active" if pipeline else "dispatch_active"
-            self.control.mark(status,clear)
+            self.control.mark(status)
             for row in rows:
                 if row["state"]!="ready" or row["phase"] not in (None,"new") or row["id"] in occupied:continue
                 import json
@@ -273,21 +300,13 @@ def main():
         api=SaladAPI(cfg,key)
         worker=WorkerClient(cfg.worker_gateway,token,key,None)
         scheduler=Scheduler(store,api,worker,cfg)
+        scheduler.live_config=(gpu,key,token)
         try:
             while True:
-                # Reload only automation policy, never credentials or destination.
-                updated,new_key,new_token=gpu.snapshot()
-                if (updated,new_key,new_token)!=(cfg,key,token):
-                    if (new_key,new_token)!=(key,token) or not policy_only_change(cfg,updated) or not authorized(store,updated):
-                        scheduler.control.mark("configuration_changed_restart_required");break
-                    # Complete pending manual start/stop under its original mode.
-                    if not scheduler.control.snapshot()["action"]:
-                        cfg=updated
-                        scheduler.cfg=cfg
-                        scheduler.lifecycle.cfg=cfg
-                        scheduler.lifecycle.idle_since=None
                 result=None
-                try:result=scheduler.tick()
+                try:
+                    result=scheduler.tick()
+                    if result=="configuration_changed_restart_required":break
                 except Exception:
                     scheduler.control.mark("scheduler_error_reconcile")
                 # Release admission lock and recheck pause/config between acknowledged chunks.

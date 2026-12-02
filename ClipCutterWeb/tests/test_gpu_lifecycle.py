@@ -58,35 +58,39 @@ class Tests(unittest.TestCase):
             self.assertEqual(self.tick(),"start_pending_confirmation")
             self.assertEqual(self.api.posts,[("start",None)])
 
-    def test_confirmed_stopped_sleeps_until_verified_auto_work(self):
+    def test_confirmed_stopped_polls_empty_and_intake_queues(self):
         with patch.object(self.api,"group",wraps=self.api.group) as group:
             self.assertEqual(self.tick(),"idle_stopped")
-            self.assertEqual(self.tick(20),"idle_stopped")
+            self.assertEqual(self.tick(4),"idle_stopped")
             self.assertEqual(group.call_count,1)
+            self.assertEqual(self.tick(20),"idle_stopped")
+            self.assertEqual(group.call_count,2)
             jid=self.job(ready=False)
             self.assertEqual(self.tick(20),"waiting_for_drive_or_reconciliation")
-            self.assertEqual(group.call_count,1)
+            self.assertEqual(group.call_count,3)
             self.store.transition(jid,"awaiting_input","staging","intake")
             self.store.transition(jid,"staging","ready","verified")
             self.assertEqual(self.tick(),"start_pending_confirmation")
-            self.assertEqual(group.call_count,2)
+            self.assertEqual(group.call_count,4)
             self.assertEqual(self.api.posts,[("start",None)])
-            self.assertEqual(self.tick(),"start_pending_confirmation")
-            self.assertEqual(group.call_count,3)
 
-    def test_manual_stopped_sleeps_until_manual_start_or_retry(self):
+    def test_manual_external_start_stop_observed_with_empty_paused_queue(self):
         self.cfg.auto_start=False
-        with patch.object(self.api,"group",wraps=self.api.group) as group:
-            self.assertEqual(self.tick(),"manual_mode")
-            self.assertEqual(self.tick(20),"manual_mode")
-            self.assertEqual(group.call_count,1)
-            self.assertEqual(self.tick(force=True),"manual_mode")
-            self.assertEqual(group.call_count,2)
-            self.job()
-            self.assertEqual(self.tick(),"manual_mode")
-            self.assertEqual(group.call_count,2)
-            self.assertEqual(self.tick(manual="start"),"start_pending_confirmation")
-            self.assertEqual(group.call_count,3)
+        self.assertEqual(self.tick(paused=True),"waiting_for_drive_or_reconciliation")
+        self.api.state="running";self.api.item.update(state="running",ready=True)
+        self.assertEqual(self.tick(20,paused=True),"ready_dispatch_blocked")
+        self.api.state="stopped"
+        self.assertEqual(self.tick(20,paused=True),"waiting_for_drive_or_reconciliation")
+        self.assertEqual(self.api.posts,[])
+
+    def test_external_stop_after_deploying_allows_new_automatic_start(self):
+        self.job()
+        self.assertEqual(self.tick(),"start_pending_confirmation")
+        self.api.state="deploying"
+        self.tick()
+        self.api.state="stopped"
+        self.assertEqual(self.tick(),"start_pending_confirmation")
+        self.assertEqual(self.api.posts,[("start",None),("start",None)])
 
     def test_startup_history_once_per_boot(self):
         from app.modules.studio.performance import report
