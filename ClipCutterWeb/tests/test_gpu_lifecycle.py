@@ -87,7 +87,11 @@ class Tests(unittest.TestCase):
         self.job()
         self.assertEqual(self.tick(),"start_pending_confirmation")
         self.api.state="deploying"
-        self.tick()
+        # A healthy download isolates external-stop reconciliation from
+        # the separate, intentionally unchanged slow-download policy.
+        self.api.item.update(pulling_progress=.25,update_time=stamp(self.now))
+        self.assertEqual(self.tick(),"downloading_healthy")
+        self.assertEqual(self.api.posts,[("start",None)])
         self.api.state="stopped"
         self.assertEqual(self.tick(),"start_pending_confirmation")
         self.assertEqual(self.api.posts,[("start",None),("start",None)])
