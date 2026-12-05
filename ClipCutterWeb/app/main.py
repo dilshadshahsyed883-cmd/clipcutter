@@ -11,6 +11,7 @@ from app.modules.admin.routes import router as admin_router
 from app.modules.dashboard.routes import router as dashboard_router
 from app.modules.studio.routes import router as studio_router
 from app.modules.studio.gpu import router as gpu_router
+from app.modules.studio.transcripts import router as transcript_router
 
 ROOT = Path(__file__).parent
 templates = Jinja2Templates(directory=str(ROOT / "templates"))
@@ -24,6 +25,7 @@ def create_app():
     app.include_router(dashboard_router)
     app.include_router(studio_router)
     app.include_router(gpu_router)
+    app.include_router(transcript_router)
 
     @app.middleware("http")
     async def renew_cookie(request: Request, call_next):
@@ -64,6 +66,11 @@ def create_app():
     @app.get("/studio/analyzer", include_in_schema=False)
     async def retired_analyzer(_: Principal = Depends(current_principal)):
         raise HTTPException(status_code=404, detail="Not Found")
+
+    @app.get("/studio/transcript-extractor")
+    async def transcript_extractor(request: Request, principal: Principal = Depends(current_principal)):
+        return studio(request, principal, "transcript", "Transcript Extractor",
+                      "Download YouTube audio and create a timestamped Groq transcript.")
 
     @app.get("/studio/gpu-config")
     async def gpu_config(request: Request, principal: Principal = Depends(admin_principal)):
