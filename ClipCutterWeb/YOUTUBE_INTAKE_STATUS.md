@@ -7,3 +7,8 @@ GPU Config → YouTube Download Proxy provides compact add/edit/delete, activate
 The active proxy is passed via a private temporary yt-dlp config and explicit subprocess proxy environment variables. No secrets in process arguments or public logs; no ambient direct routing. Only YouTube intake uses these settings. Drive and GPU processing are unchanged. Changes apply to the next download. Existing runtime installation remains required; no manual proxy provisioning. Actual VPS proxy connectivity and authorized public video download need live verification.
 
 Person Analyzer remains archived in old_releases/person_analyzer_web_20261129/SOURCE_SNAPSHOT.txt. Historical records and shared extraction code remain intact.
+
+
+## Transcript Extractor audio-only intake
+
+Transcript Extractor reuses this same approved yt-dlp runtime, active proxy profiles, private temporary config, subprocess environment isolation, and global YouTube download lock. Its separate audio-only mode selects the best available audio and extracts MP3; it does not download a video stream, use account cookies, or alter Clip Extractor's MP4 behavior. The resulting MP3 is checked with ffprobe, split into 15-minute 16 kHz mono MP3 parts, and uploaded to Groq. Temporary source audio and chunk files are removed after processing. Groq API credentials are read from the private GPU Config store and never passed to yt-dlp.

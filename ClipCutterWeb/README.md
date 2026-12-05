@@ -1,24 +1,25 @@
 # ClipCutter Web
 
-Status: planning only; implementation and deployment pending.
+Independent web application at clip.scenebuilder.online, located in ClipCutterWeb/ in the clipcutter repository.
 
-## Approved scope
+## Current Studio scope
 
-Independent web application at `clip.scenebuilder.online`, within `ClipCutterWeb/` on the existing clipcutter repository. Exactly two primary tabs: Clip Extractor and Person Analyzer. Use the working Clipivo V2.3.1 desktop implementation as the functional reference; preserve extractor compatibility and reuse suitable headless processing logic after inspection. No Replacement Studio, CapCut integration or other standalone tabs.
+- **Clip Extractor** — existing video clip extraction workflow.
+- **Transcript Extractor** — accepts one public YouTube video URL, reuses the existing proxied yt-dlp runtime to download audio only, splits long audio into bounded MP3 parts, and sends those parts to Groq Speech-to-Text. A persistent owner-scoped queue tracks pending, downloading, uploading, transcribing, completed and failed jobs. Completed transcripts include segment timestamps where returned by Groq and can be downloaded as TXT or SRT.
+- **GPU Config** — supporting administrator tab. Salad/worker configuration remains separate; a Groq API section stores the Groq key privately and selects the transcription model. Groq, not the GPU worker, performs transcription.
 
-## Isolation
+Person Analyzer remains archived and is not a current Studio tab.
 
-Keep web frontend, backend, core adapters, tests, documentation and deployment configuration in this directory. Do not modify the desktop application, archived releases, Concat Web or existing GPU worker for this initial scope. No EXE builds or GitHub Actions build workflows. The web service must run independently of the Windows desktop runtime. Keep runtime dependencies, models, media, job records, secrets and person data outside Git; secure access, isolate user data, and provide deletion controls for biometric data. Verify model licensing before deployment.
+## Isolation and security
 
-## Proposed deployment
+Keep web frontend, backend, adapters, queue, documentation and deployment configuration in this directory. Do not modify the desktop application, archived releases, Concat Web or the existing GPU worker for Transcript Extractor. No EXE builds or desktop release workflows. The web service runs independently of the Windows desktop runtime.
 
-DNS A record supplied by owner: `clip.scenebuilder.online` -> `137.74.162.143`, TTL 300. DNS propagation, VPS resources, available ports, reverse proxy, HTTPS, authentication and CPU/GPU processing compatibility must be verified before deployment. Use separate persistent storage and a separate background job queue; preserve existing services. Do not assume a GPU is available on the VPS.
+Runtime dependencies, models, media, job records and secrets stay outside Git. Groq keys are write-only in the owner-private mode-0600 SQLite database; they are never returned to the browser or written to logs. Temporary downloaded audio and chunk files are removed after processing. Transcript records remain owner-scoped in the private database. YouTube intake continues to use the configured active proxy and does not read account cookies.
 
-## Next steps
+## Groq API
 
-1. Inspect current desktop extractor and analyzer implementations and inventory headless dependencies.
-2. Define web UI and API contracts for the two tabs, including persistent person profiles, bounded previews, progress, cancellation and output verification.
-3. Implement and test the isolated web application on a development branch before deployment.
-4. Verify VPS capacity and configure an independent service and HTTPS without affecting existing hosts.
+The transcription worker uses POST https://api.groq.com/openai/v1/audio/transcriptions with verbose_json and segment timestamps. Supported choices in GPU Config are whisper-large-v3-turbo and whisper-large-v3. Long audio is converted to 16 kHz mono MP3 chunks before upload to stay below Groq's per-file limit.
 
-This file establishes scope only; it does not implement or deploy the application.
+## Deployment
+
+The existing deployment remains independent and loopback-bound. DNS, VPS resources, reverse proxy, HTTPS, authentication, Groq credentials, yt-dlp runtime, FFmpeg/ffprobe availability and outbound Groq connectivity must be verified on the target VPS. Source changes do not imply deployment or live API acceptance.

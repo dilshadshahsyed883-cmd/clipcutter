@@ -1,4 +1,4 @@
-"""Bounded YouTube MP4 intake using the approved local runtime.
+"""Bounded YouTube intake using the approved local runtime.
 Credentials never cross the API; subprocess output is private and discarded.
 """
 import fcntl
@@ -66,20 +66,23 @@ def attempt_config(work,proxy):
         f.write("--proxy "+shlex.quote(proxy)+"\n")
     return config
 
-def command(url, work, limit, client="default", config=None, include_audio=False):
+def command(url, work, limit, client="default", config=None, include_audio=False, audio_only=False):
     extra=[] if config is None else ["--config-locations",str(config)]
     if client!="default":extra += ["--extractor-args","youtube:player_client="+client]
-    video="bv[height<=1080][ext=mp4]"
-    fmt=video+"+ba[ext=m4a]/b[height<=1080][ext=mp4][acodec!=none]" if include_audio else video
-    return [str(RUNTIME/"yt-dlp"),"--ignore-config"]+extra+["--no-playlist",
+    common=[str(RUNTIME/"yt-dlp"),"--ignore-config"]+extra+["--no-playlist",
             "--no-cache-dir","--no-progress","--no-warnings","--no-mtime",
             "--no-remote-components","--no-plugin-dirs",
             "--js-runtimes","deno:"+str(RUNTIME/"deno"),
             "--ffmpeg-location","/usr/bin","--socket-timeout","30",
             "--retries","2","--fragment-retries","2","--max-filesize",str(limit),
-            "--match-filter","!is_live",
-            "-f",fmt,"--merge-output-format","mp4",
-            "-o",str(work/"source.%(ext)s"),"--",youtube_link(url)]
+            "--match-filter","!is_live"]
+    if audio_only:
+        return common+["-f","ba","-x","--audio-format","mp3","--audio-quality","5",
+                       "-o",str(work/"source.%(ext)s"),"--",youtube_link(url)]
+    video="bv[height<=1080][ext=mp4]"
+    fmt=video+"+ba[ext=m4a]/b[height<=1080][ext=mp4][acodec!=none]" if include_audio else video
+    return common+["-f",fmt,"--merge-output-format","mp4",
+                   "-o",str(work/"source.%(ext)s"),"--",youtube_link(url)]
 
 def stop(proc):
     if proc.poll() is None:
@@ -87,7 +90,7 @@ def stop(proc):
         except ProcessLookupError: pass
         proc.wait()
 
-def verify(path,include_audio=False):
+def verify(path,include_audio=False,audio_only=False):
     try:
         p=subprocess.run(["/usr/bin/ffprobe","-v","error","-show_entries",
                           "stream=codec_type,height,width:format=duration","-of","json",str(path)],
@@ -97,23 +100,35 @@ def verify(path,include_audio=False):
         video=[s for s in streams if s.get("codec_type")=="video"]
         duration=float(data["format"]["duration"])
         audio=[s for s in streams if s.get("codec_type")=="audio"]
-        if (len(video)!=1 or len(audio)!=(1 if include_audio else 0)
-                or not 0<video[0]["height"]<=1080 or not 0<video[0]["width"]
-                or not 0<duration<=86400):
+        if audio_only:
+            valid=(len(video)==0 and len(audio)==1 and 0<duration<=86400)
+        else:
+            valid=(len(video)==1 and len(audio)==(1 if include_audio else 0)
+                   and 0<video[0]["height"]<=1080 and 0<video[0]["width"]
+                   and 0<duration<=86400)
+        if not valid:
             raise ValueError()
     except (ValueError,KeyError,TypeError,OSError,subprocess.SubprocessError):
         raise RuntimeError("YouTube file failed requested audio/video media verification") from None
 
-def download(store,url,target,remaining,progress=None,*,include_audio=False):
+def download(store,url,target,remaining,progress=None,*,include_audio=False,audio_only=False,wait_for_lock=False):
     if not available():
         raise RuntimeError("YouTube runtime not configured")
     url=youtube_link(url)
     # One transfer per deployment.
     locks=safe_dir(store.root.parent.parent/"youtube-locks")
     with os.fdopen(os.open(locks/"download.lock",os.O_CREAT|os.O_RDWR|os.O_NOFOLLOW,0o600),"a") as lock:
-        try:fcntl.flock(lock,fcntl.LOCK_EX|fcntl.LOCK_NB)
-        except BlockingIOError:
-            raise RuntimeError("Another YouTube download is active; retry intake") from None
+        lock_deadline=time.monotonic()+TIMEOUT
+        while True:
+            try:
+                fcntl.flock(lock,fcntl.LOCK_EX|fcntl.LOCK_NB)
+                break
+            except BlockingIOError:
+                if not wait_for_lock:
+                    raise RuntimeError("Another YouTube download is active; retry intake") from None
+                if time.monotonic()>=lock_deadline:
+                    raise RuntimeError("Timed out waiting for the active YouTube download") from None
+                time.sleep(2)
         limit=min(LIMIT,remaining,shutil.disk_usage(target.parent).free-RESERVE)
         if limit<=0:
             raise RuntimeError("Insufficient VPS storage reserve")
@@ -135,7 +150,7 @@ def download(store,url,target,remaining,progress=None,*,include_audio=False):
                      **{k:proxy for k in ("HTTP_PROXY","HTTPS_PROXY","ALL_PROXY","http_proxy","https_proxy","all_proxy")},
                      "NO_PROXY":"","no_proxy":""}
                 with (work/"error.log").open("w+b") as log:
-                    proc=subprocess.Popen(command(url,work,limit,client,config,include_audio=include_audio),stdin=subprocess.DEVNULL,
+                    proc=subprocess.Popen(command(url,work,limit,client,config,include_audio=include_audio,audio_only=audio_only),stdin=subprocess.DEVNULL,
                                           stdout=subprocess.DEVNULL,stderr=log,env=env,
                                           start_new_session=True)
                     last_progress=0.0
@@ -164,10 +179,10 @@ def download(store,url,target,remaining,progress=None,*,include_audio=False):
                         if kind in ("auth","unavailable"):
                             continue
                         raise RuntimeError(ERROR_MESSAGES[kind])
-                media=work/"source.mp4"
+                media=work/("source.mp3" if audio_only else "source.mp4")
                 if media.is_symlink() or not media.is_file() or not 0<media.stat().st_size<=limit:
-                    raise RuntimeError("YouTube did not return one valid MP4")
-                verify(media,include_audio=include_audio)
+                    raise RuntimeError("YouTube did not return one valid audio/video file")
+                verify(media,include_audio=include_audio,audio_only=audio_only)
                 sha,md5=hashlib.sha256(),hashlib.md5(usedforsecurity=False)
                 with media.open("rb") as f:
                     for chunk in iter(lambda:f.read(1024*1024),b""):
@@ -175,5 +190,5 @@ def download(store,url,target,remaining,progress=None,*,include_audio=False):
                 size=media.stat().st_size
                 with media.open("rb") as f:os.fsync(f.fileno())
                 media.rename(target)
-                return {"name":"source.mp4","size":size,"sha256":sha.hexdigest(),"md5":md5.hexdigest()}
+                return {"name":media.name,"size":size,"sha256":sha.hexdigest(),"md5":md5.hexdigest()}
         raise RuntimeError(ERROR_MESSAGES[last_kind])

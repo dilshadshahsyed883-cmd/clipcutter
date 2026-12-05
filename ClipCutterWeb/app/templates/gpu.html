@@ -1,10 +1,11 @@
-<link rel="stylesheet" href="/static/studio.css?v=20261201-control-feedback-1">
+<link rel="stylesheet" href="/static/studio.css?v=20261205-transcript-1">
 <div id="studio" data-kind="gpu">
   <section class="content-card studio-card gpu-settings-bar" aria-label="GPU settings">
     <button type="button" class="studio-secondary" data-open-dialog="gpu-connection" aria-haspopup="dialog">Salad Connection Setup</button>
     <button type="button" class="studio-secondary" data-open-dialog="gpu-automation" aria-haspopup="dialog">Salad Worker Automation</button>
     <button type="button" class="studio-secondary" data-open-dialog="gpu-defaults" aria-haspopup="dialog">Extractor Defaults</button>
     <button type="button" class="studio-secondary" data-open-dialog="gpu-proxy" aria-haspopup="dialog">YouTube Download Proxy</button>
+    <button type="button" class="studio-secondary" data-open-dialog="gpu-groq" aria-haspopup="dialog">Groq API</button>
   </section>
   <form id="gpu-form" novalidate>
     <dialog id="gpu-connection" class="studio-settings-dialog" aria-labelledby="gpu-connection-title">
@@ -77,6 +78,22 @@
       <p id="proxy-status" role="status" class="studio-note"></p>
     </fieldset>
   </dialog>
+  <dialog id="gpu-groq" class="studio-settings-dialog" aria-labelledby="gpu-groq-title">
+    <div class="studio-heading"><h2 id="gpu-groq-title">Groq API Configuration</h2><button type="button" class="studio-secondary" data-close-dialog>Close</button></div>
+    <p class="studio-note">Groq handles Transcript Extractor speech-to-text. The API key is stored privately and never returned to the browser.</p>
+    <form id="groq-form">
+      <div class="studio-grid">
+        <label>Groq API key<input id="groq-api-key" type="password" maxlength="512" autocomplete="new-password" placeholder="Blank retains saved key"><span id="groq-key-state" class="studio-note">Checking configuration…</span></label>
+        <label>Transcription model<select id="groq-model"><option value="whisper-large-v3-turbo">Whisper Large V3 Turbo · Faster</option><option value="whisper-large-v3">Whisper Large V3 · Higher accuracy</option></select></label>
+        <label class="studio-check"><input id="groq-clear-key" type="checkbox"> Remove saved Groq API key</label>
+      </div>
+      <div class="studio-actions">
+        <button type="button" id="groq-test" class="studio-secondary">Test API Connection</button>
+        <button type="submit" id="groq-save">Save Groq Configuration</button>
+      </div>
+      <p id="groq-status" class="studio-note" role="status" aria-live="polite"></p>
+    </form>
+  </dialog>
   <section class="content-card studio-card">
     <div class="studio-heading"><h2>Worker status</h2><button type="button" id="gpu-refresh" class="studio-secondary" disabled>Refresh Salad status</button></div>
     <span class="studio-status-chip" id="gpu-capability" role="status">Loading…</span>
@@ -91,4 +108,4 @@
     <form class="studio-actions" method="get" action="/api/v1/studio/performance-report"><label for="report-hours">Performance report</label><select id="report-hours" name="hours"><option value="1">Last hour</option><option value="24" selected>Last 24 hours</option><option value="168">Last 7 days</option></select><button type="submit" class="studio-secondary">Download Report</button></form>
   </section>
 </div>
-<script defer src="/static/gpu.js?v=20261201-control-feedback-1"></script>
+<script defer src="/static/gpu.js?v=20261205-transcript-1"></script>

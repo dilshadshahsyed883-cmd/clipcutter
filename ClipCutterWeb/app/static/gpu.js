@@ -7,6 +7,7 @@
       const dialog=$(trigger.dataset.openDialog);
       if(saving)return;
       if(savedConfig&&(dialog.id==="gpu-connection"||dialog.id==="gpu-automation"))loadConfigFields(savedConfig);
+      if(dialog.id==="gpu-groq")void loadGroqConfig();
       dialog.showModal();
     };
   }
@@ -18,6 +19,10 @@
         for(const k of ["salad_key","worker_key"])form.elements[k].value="";
       }
       if(dialog.id==="gpu-proxy")$("proxy-profile-form").elements.password.value="";
+      if(dialog.id==="gpu-groq"){
+        $("groq-api-key").value="";
+        $("groq-clear-key").checked=false;
+      }
     });
   }
   const stringKeys = ["salad_organization","salad_project","salad_container_group","worker_gateway"];
@@ -234,4 +239,47 @@
   const timer=setInterval(async()=>{if(!document.hidden&&!saving&&!acting){try{const cfg=await api("/config");if(!acting&&!saving)controls(cfg);}catch(e){powerConfig=null;updatePower();}}},10000);
   const statusTimer=setInterval(()=>refreshStatus(false),10000);
   window.addEventListener("pagehide",()=>{clearInterval(timer);clearInterval(statusTimer);},{once:true});
+
+  let groqBusy=false;
+  async function loadGroqConfig(){
+    setText("groq-status","Loading Groq configuration…");
+    try{
+      const cfg=await api("/groq/config");
+      $("groq-model").value=cfg.model;
+      $("groq-key-state").textContent=cfg.api_key_configured?"API key saved":"API key not configured";
+      $("groq-clear-key").checked=false;
+      setText("groq-status",cfg.api_key_configured?"Groq is ready for transcript jobs.":"Add an API key to enable transcription.");
+    }catch(error){setText("groq-status",error.message);}
+  }
+  $("groq-test").onclick=async()=>{
+    if(groqBusy)return;
+    groqBusy=true;const trigger=$("groq-test"),done=spin(trigger,"Testing…");
+    setText("groq-status","Checking Groq API credentials…");
+    try{
+      const result=await api("/groq/test","POST",{
+        api_key:$("groq-api-key").value.trim(),model:$("groq-model").value
+      });
+      setText("groq-status",result.message+" · "+result.model);
+    }catch(error){setText("groq-status",error.message);}
+    finally{groqBusy=false;done();}
+  };
+  $("groq-form").addEventListener("submit",async event=>{
+    event.preventDefault();
+    if(groqBusy)return;
+    groqBusy=true;const trigger=$("groq-save"),done=spin(trigger,"Saving…");
+    $("groq-test").disabled=true;
+    setText("groq-status","Saving Groq configuration…");
+    try{
+      const cfg=await api("/groq/config","POST",{
+        api_key:$("groq-api-key").value.trim(),model:$("groq-model").value,
+        clear_api_key:$("groq-clear-key").checked
+      });
+      $("groq-api-key").value="";
+      $("groq-clear-key").checked=false;
+      $("groq-key-state").textContent=cfg.api_key_configured?"API key saved":"API key not configured";
+      setText("groq-status","Saved. "+(cfg.api_key_configured?"Groq is ready for transcript jobs.":"Add an API key to enable transcription."));
+    }catch(error){setText("groq-status",error.message);}
+    finally{groqBusy=false;done();$("groq-test").disabled=false;}
+  });
+
 })();

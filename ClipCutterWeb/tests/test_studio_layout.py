@@ -33,11 +33,11 @@ class StudioLayoutTests(unittest.TestCase):
     def test_gpu_template_compact(self):
         html=(ROOT/"app/templates/gpu.html").read_text()
         self.assertEqual(html.count("/api/v1/studio/performance-report"),1)
-        for name in ("gpu-connection","gpu-automation","gpu-defaults","gpu-proxy"):
+        for name in ("gpu-connection","gpu-automation","gpu-defaults","gpu-proxy","gpu-groq"):
             self.assertIn('data-open-dialog="'+name+'"',html)
             self.assertIn('<dialog id="'+name+'"',html)
             self.assertLess(html.index('data-open-dialog="'+name+'"'),html.index("Worker status"))
-        self.assertEqual(html.count("data-close-dialog"),4)
+        self.assertEqual(html.count("data-close-dialog"),5)
         self.assertIn("Save Connection Settings",html)
         self.assertIn("Save Automation Settings",html)
         css=(ROOT/"app/static/studio.css").read_text()

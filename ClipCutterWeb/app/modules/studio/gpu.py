@@ -20,6 +20,7 @@ from app.modules.admin.security import require_csrf
 from .store import Store
 from .proxy import ProxyStore, Profile
 from .defaults import DefaultsStore, ExtractorDefaults
+from .groq import GroqConfigStore, test_connection as test_groq_connection
 
 SALAD_API = "https://api.salad.com/api/public"
 IDLE_SECONDS = 60
@@ -324,6 +325,31 @@ async def save_config(request:Request, s:GPUStore=Depends(gpu_store)):
     except (ValidationError, ValueError, TypeError):
         raise HTTPException(422, "Invalid GPU configuration; check identifiers, credentials and automation ranges") from None
     return s.save(value)
+
+@router.get("/groq/config")
+def get_groq_config(s:GPUStore=Depends(gpu_store)):
+    return GroqConfigStore(s.store).public()
+
+@router.post("/groq/config",dependencies=[Depends(require_csrf)])
+async def save_groq_config(request:Request,s:GPUStore=Depends(gpu_store)):
+    try:
+        data=await request.json()
+    except (ValueError,TypeError):
+        raise HTTPException(422,"Invalid Groq configuration") from None
+    return GroqConfigStore(s.store).save(data)
+
+@router.post("/groq/test",dependencies=[Depends(require_csrf)])
+async def test_groq_config(request:Request,s:GPUStore=Depends(gpu_store)):
+    try:
+        data=await request.json()
+    except (ValueError,TypeError):
+        raise HTTPException(422,"Invalid Groq test request") from None
+    if not isinstance(data,dict) or set(data)-{"api_key","model"}:
+        raise HTTPException(422,"Invalid Groq test request")
+    saved_key,saved_model=GroqConfigStore(s.store).snapshot()
+    key=data.get("api_key") or saved_key
+    model=data.get("model",saved_model)
+    return test_groq_connection(key,model)
 
 @router.get("/extractor-defaults")
 def get_extractor_defaults(s:GPUStore=Depends(gpu_store)):
