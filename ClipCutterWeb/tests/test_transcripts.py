@@ -99,6 +99,30 @@ class TranscriptStoreTests(unittest.TestCase):
             cancelled = queue.cancel(job["id"])
             self.assertEqual(cancelled["state"], "cancelled")
 
+    def test_existing_transcript_database_migrates_name_without_losing_jobs(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            store = Store("owner", Path(tmp).resolve())
+            jid = "e" * 32
+            with store.connect() as con:
+                con.execute("""CREATE TABLE transcript_jobs (
+                    id TEXT PRIMARY KEY, request_id TEXT NOT NULL UNIQUE, owner TEXT NOT NULL,
+                    source TEXT NOT NULL, state TEXT NOT NULL, progress REAL, message TEXT NOT NULL,
+                    transcript TEXT NOT NULL DEFAULT '', segments TEXT NOT NULL DEFAULT '[]',
+                    model TEXT NOT NULL DEFAULT '', created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL
+                )""")
+                con.execute("""INSERT INTO transcript_jobs
+                    (id,request_id,owner,source,state,progress,message,transcript,segments,model,created_at,updated_at)
+                    VALUES(?,?,?,?,?,?,?,?,?,?,?,?)""",
+                    (jid, "e" * 32, "owner", URL, "completed", 100, "Transcript ready",
+                     "existing transcript", "[]", "whisper-large-v3-turbo", 1, 1))
+            queue = TranscriptQueue(store)
+            saved = queue.get(jid)
+            self.assertEqual(saved["name"], "")
+            self.assertEqual(saved["transcript"], "existing transcript")
+            with store.connect() as con:
+                columns = {row["name"] for row in con.execute("PRAGMA table_info(transcript_jobs)")}
+            self.assertIn("name", columns)
+
     def test_rename_and_delete_are_owner_scoped_and_processing_is_protected(self):
         from fastapi import HTTPException
         from app.modules.studio.transcripts import TranscriptRename

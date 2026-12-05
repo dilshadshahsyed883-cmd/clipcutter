@@ -10,6 +10,7 @@ import math
 import os
 import re
 import secrets
+import sqlite3
 import subprocess
 import tempfile
 import time
@@ -95,7 +96,11 @@ class TranscriptQueue:
             """)
             columns = {row["name"] for row in con.execute("PRAGMA table_info(transcript_jobs)")}
             if "name" not in columns:
-                con.execute("ALTER TABLE transcript_jobs ADD COLUMN name TEXT NOT NULL DEFAULT ''")
+                try:
+                    con.execute("ALTER TABLE transcript_jobs ADD COLUMN name TEXT NOT NULL DEFAULT ''")
+                except sqlite3.OperationalError as exc:
+                    if "duplicate column name" not in str(exc).lower():
+                        raise
 
     @staticmethod
     def public(row, detail=False):
