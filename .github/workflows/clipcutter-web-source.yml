@@ -29,3 +29,4 @@ jobs:
         run: |
           node --check ClipCutterWeb/app/static/gpu.js
           node --check ClipCutterWeb/app/static/studio.js
+          node --check ClipCutterWeb/app/static/transcript.js
