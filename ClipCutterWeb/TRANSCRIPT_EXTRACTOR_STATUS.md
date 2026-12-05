@@ -21,4 +21,5 @@ Branch: feature/transcript-extractor
 
 - No live YouTube download, Groq API request, browser session or VPS deployment was performed.
 - Runtime yt-dlp/Deno, FFmpeg/ffprobe, active YouTube proxy and Groq API key must be available on the VPS.
+- Added source regression tests for URL validation, audio-only command/verification, multipart upload framing, queue persistence, pause/retry/cancel, Groq secret storage and SRT timestamps. The tests have not yet been run.
 - Source-level syntax and manual browser workflow verification remain to be completed before merge/deployment.
