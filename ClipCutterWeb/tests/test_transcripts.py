@@ -79,6 +79,10 @@ class TranscriptStoreTests(unittest.TestCase):
             request = TranscriptCreate.model_validate({"source": URL, "request_id": "c" * 32})
             job = queue.create(request)
             self.assertEqual(job["state"], "pending")
+            self.assertEqual(job["name"], "")
+            with store.connect() as con:
+                columns = {row["name"] for row in con.execute("PRAGMA table_info(transcript_jobs)")}
+            self.assertIn("name", columns)
             self.assertEqual(queue.list()["jobs"][0]["id"], job["id"])
 
             queue.set_paused(True)
@@ -94,6 +98,48 @@ class TranscriptStoreTests(unittest.TestCase):
             self.assertEqual(retried["message"], "Queued for retry")
             cancelled = queue.cancel(job["id"])
             self.assertEqual(cancelled["state"], "cancelled")
+
+    def test_existing_transcript_database_migrates_name_without_losing_jobs(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            store = Store("owner", Path(tmp).resolve())
+            jid = "e" * 32
+            with store.connect() as con:
+                con.execute("""CREATE TABLE transcript_jobs (
+                    id TEXT PRIMARY KEY, request_id TEXT NOT NULL UNIQUE, owner TEXT NOT NULL,
+                    source TEXT NOT NULL, state TEXT NOT NULL, progress REAL, message TEXT NOT NULL,
+                    transcript TEXT NOT NULL DEFAULT '', segments TEXT NOT NULL DEFAULT '[]',
+                    model TEXT NOT NULL DEFAULT '', created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL
+                )""")
+                con.execute("""INSERT INTO transcript_jobs
+                    (id,request_id,owner,source,state,progress,message,transcript,segments,model,created_at,updated_at)
+                    VALUES(?,?,?,?,?,?,?,?,?,?,?,?)""",
+                    (jid, "e" * 32, "owner", URL, "completed", 100, "Transcript ready",
+                     "existing transcript", "[]", "whisper-large-v3-turbo", 1, 1))
+            queue = TranscriptQueue(store)
+            saved = queue.get(jid)
+            self.assertEqual(saved["name"], "")
+            self.assertEqual(saved["transcript"], "existing transcript")
+            with store.connect() as con:
+                columns = {row["name"] for row in con.execute("PRAGMA table_info(transcript_jobs)")}
+            self.assertIn("name", columns)
+
+    def test_rename_and_delete_are_owner_scoped_and_processing_is_protected(self):
+        from fastapi import HTTPException
+        from app.modules.studio.transcripts import TranscriptRename
+
+        with tempfile.TemporaryDirectory() as tmp:
+            store = Store("owner", Path(tmp).resolve())
+            queue = TranscriptQueue(store)
+            request = TranscriptCreate.model_validate({"source": URL, "request_id": "d" * 32})
+            job = queue.create(request)
+            renamed = queue.rename(job["id"], TranscriptRename.model_validate({"name": "  Interview highlights  "}))
+            self.assertEqual(renamed["name"], "Interview highlights")
+            queue.claim()
+            with self.assertRaises(HTTPException):
+                queue.delete(job["id"])
+            queue.fail(job["id"], "Groq unavailable")
+            self.assertTrue(queue.delete(job["id"])["deleted"])
+            self.assertEqual(queue.list()["jobs"], [])
 
     def test_groq_key_is_write_only_and_clearable(self):
         with tempfile.TemporaryDirectory() as tmp:

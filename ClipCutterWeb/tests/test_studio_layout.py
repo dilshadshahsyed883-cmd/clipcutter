@@ -219,3 +219,22 @@ class StudioLayoutTests(unittest.TestCase):
         self.assertNotIn('queue-start',js)
         self.assertIn('queueCommand("pause")',js)
         self.assertIn('queueCommand("resume")',js)
+
+
+    def test_transcript_extractor_is_one_continuous_queue_page(self):
+        html=(ROOT/"app/templates/transcript.html").read_text()
+        js=(ROOT/"app/static/transcript.js").read_text()
+        self.assertNotIn("studio-subtabs",html)
+        self.assertNotIn('data-view=',html)
+        self.assertNotIn('data-panel=',html)
+        self.assertIn('id="transcript-form"',html)
+        self.assertIn('id="transcript-jobs"',html)
+        self.assertIn('id="transcript-pause"',html)
+        self.assertIn('id="transcript-resume"',html)
+        self.assertLess(html.index('id="transcript-new"'),html.index('id="transcript-queue"'))
+        self.assertIn('Add to Queue',html)
+        self.assertIn('Paste the next YouTube URL',js)
+        self.assertIn('"/"+encodeURIComponent(job.id)+"/name","PATCH"',js)
+        self.assertIn('"/"+encodeURIComponent(job.id),"DELETE"',js)
+        self.assertIn('download(job,"srt")',js)
+        self.assertIn('expanded.has(job.id)',js)

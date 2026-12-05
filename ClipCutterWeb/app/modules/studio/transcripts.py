@@ -10,6 +10,7 @@ import math
 import os
 import re
 import secrets
+import sqlite3
 import subprocess
 import tempfile
 import time
@@ -52,6 +53,19 @@ class TranscriptCreate(BaseModel):
             raise ValueError(str(exc)) from None
 
 
+class TranscriptRename(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+    name: str = Field(min_length=1, max_length=120)
+
+    @field_validator("name")
+    @classmethod
+    def validate_name(cls, value):
+        value = value.strip()
+        if not value or any(ord(char) < 32 for char in value):
+            raise ValueError("Transcript name must contain printable characters")
+        return value
+
+
 class TranscriptQueue:
     def __init__(self, store):
         self.store = store
@@ -62,6 +76,7 @@ class TranscriptQueue:
                 request_id TEXT NOT NULL UNIQUE,
                 owner TEXT NOT NULL,
                 source TEXT NOT NULL,
+                name TEXT NOT NULL DEFAULT '',
                 state TEXT NOT NULL,
                 progress REAL,
                 message TEXT NOT NULL,
@@ -79,11 +94,18 @@ class TranscriptQueue:
             );
             INSERT OR IGNORE INTO transcript_queue_control(id,paused) VALUES(1,0);
             """)
+            columns = {row["name"] for row in con.execute("PRAGMA table_info(transcript_jobs)")}
+            if "name" not in columns:
+                try:
+                    con.execute("ALTER TABLE transcript_jobs ADD COLUMN name TEXT NOT NULL DEFAULT ''")
+                except sqlite3.OperationalError as exc:
+                    if "duplicate column name" not in str(exc).lower():
+                        raise
 
     @staticmethod
     def public(row, detail=False):
         result = {
-            "id": row["id"], "source": row["source"], "state": row["state"],
+            "id": row["id"], "source": row["source"], "name": row["name"], "state": row["state"],
             "progress": row["progress"], "message": row["message"],
             "model": row["model"], "created_at": row["created_at"],
             "updated_at": row["updated_at"],
@@ -173,6 +195,23 @@ class TranscriptQueue:
                 message='Queued for retry',transcript='',segments='[]',model='',updated_at=?
                 WHERE id=? AND owner=?""", (int(time.time()), jid, self.store.owner))
             return self.public(self.row(con, jid))
+
+    def rename(self, jid, data):
+        with self.store.admission(), self.store.connect() as con:
+            con.execute("BEGIN IMMEDIATE")
+            self.row(con, jid)
+            con.execute("UPDATE transcript_jobs SET name=?,updated_at=? WHERE id=? AND owner=?",
+                        (data.name, int(time.time()), jid, self.store.owner))
+            return self.public(self.row(con, jid))
+
+    def delete(self, jid):
+        with self.store.admission(), self.store.connect() as con:
+            con.execute("BEGIN IMMEDIATE")
+            row = self.row(con, jid)
+            if row["state"] in ("downloading", "uploading", "transcribing"):
+                raise HTTPException(409, "Wait for processing to finish before deleting this transcript")
+            con.execute("DELETE FROM transcript_jobs WHERE id=? AND owner=?", (jid, self.store.owner))
+            return {"deleted": True, "id": jid}
 
     def cancel(self, jid):
         with self.store.admission(), self.store.connect() as con:
@@ -508,6 +547,16 @@ def create(data: TranscriptCreate, queue: TranscriptQueue = Depends(_store)):
 @router.post("/queue/{action}", dependencies=[Depends(require_csrf)])
 def queue_action(action: Literal["pause", "resume"], queue: TranscriptQueue = Depends(_store)):
     return queue.set_paused(action == "pause")
+
+
+@router.patch("/{jid}/name", dependencies=[Depends(require_csrf)])
+def rename(jid: str, data: TranscriptRename, queue: TranscriptQueue = Depends(_store)):
+    return queue.rename(jid, data)
+
+
+@router.delete("/{jid}", dependencies=[Depends(require_csrf)])
+def delete(jid: str, queue: TranscriptQueue = Depends(_store)):
+    return queue.delete(jid)
 
 
 @router.post("/{jid}/retry", dependencies=[Depends(require_csrf)])
