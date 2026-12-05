@@ -1,0 +1,42 @@
+<link rel="stylesheet" href="/static/studio.css?v=20261205-transcript-1">
+<div id="transcript-studio">
+  <nav class="studio-subtabs" aria-label="Transcript Extractor sections">
+    <button type="button" data-view="new" aria-pressed="true" aria-controls="transcript-new">New Request</button>
+    <button type="button" data-view="queue" aria-pressed="false" aria-controls="transcript-queue">Queue</button>
+    <button type="button" data-view="outputs" aria-pressed="false" aria-controls="transcript-outputs">Outputs</button>
+  </nav>
+  <p id="transcript-status" class="studio-feedback" role="status" aria-live="polite"></p>
+  <section class="content-card studio-card" id="transcript-new" data-panel="new">
+    <h2>New Transcript Request</h2>
+    <form id="transcript-form">
+      <div class="studio-grid transcript-input-grid">
+        <label>YouTube video URL<input name="source" type="url" required maxlength="2048" placeholder="Paste a public YouTube video URL" autocomplete="off"></label>
+      </div>
+      <p class="studio-note">Audio only · Existing YouTube download engine · Groq speech-to-text · Segment timestamps</p>
+      <div class="studio-actions"><button type="submit" id="transcript-submit">Start Transcription</button></div>
+    </form>
+  </section>
+  <section class="content-card studio-card" id="transcript-queue" data-panel="queue" hidden>
+    <div class="studio-queue-overview">
+      <div class="studio-heading"><h2>Transcript Queue</h2><span id="transcript-queue-status" class="studio-queue-pill" role="status">Checking…</span></div>
+      <div id="transcript-queue-metrics" class="studio-queue-metrics" aria-label="Transcript queue activity"></div>
+      <div class="studio-actions studio-queue-controls">
+        <button type="button" id="transcript-pause" class="studio-secondary" disabled>Pause Queue</button>
+        <button type="button" id="transcript-resume" disabled>Resume Queue</button>
+      </div>
+      <p class="studio-note">Pausing stops new transcript jobs. The active download or Groq request can finish.</p>
+    </div>
+    <div id="transcript-jobs" class="studio-queue-jobs" aria-label="Transcript requests"></div>
+  </section>
+  <section class="content-card studio-card" id="transcript-outputs" data-panel="outputs" hidden>
+    <div class="studio-heading"><h2 id="transcript-output-title">Transcript Output</h2><span id="transcript-output-state" class="studio-status-chip">No transcript selected</span></div>
+    <p id="transcript-output-note" class="studio-note" role="status">Choose a completed job from the queue to view its transcript.</p>
+    <label for="transcript-text">Transcript text</label>
+    <textarea id="transcript-text" rows="18" readonly placeholder="Completed transcript will appear here…"></textarea>
+    <div class="studio-actions">
+      <button type="button" id="transcript-download-txt" class="studio-secondary" disabled>Download TXT</button>
+      <button type="button" id="transcript-download-srt" class="studio-secondary" disabled>Download SRT</button>
+    </div>
+  </section>
+</div>
+<script defer src="/static/transcript.js?v=20261205-transcript-1"></script>

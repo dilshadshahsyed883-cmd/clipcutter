@@ -1,7 +1,7 @@
 <!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="color-scheme" content="light"><title>{{ page.title }} · ClipCutter Web</title>
-<link rel="stylesheet" href="{{ url_for('static', path='/app.css') }}?v=20261119-three-tab-1"></head>
+<link rel="stylesheet" href="{{ url_for('static', path='/app.css') }}?v=20261205-transcript-1"></head>
 <body>
 <a class="skip" href="#content">Skip to content</a>
 <header class="mobile-bar"><button id="nav-toggle" type="button" aria-label="Open navigation" aria-expanded="false" aria-controls="sidebar">☰</button><strong>ClipCutter Web</strong></header>
@@ -16,9 +16,10 @@
 <h1 class="visually-hidden">ClipCutter Studio</h1>
 <nav class="studio-tabs" aria-label="ClipCutter Studio modules">
   <a href="/studio/extractor" {% if page.key == 'extractor' %}class="active" aria-current="page"{% endif %}>Clip Extractor</a>
+  <a href="/studio/transcript-extractor" {% if page.key == 'transcript' %}class="active" aria-current="page"{% endif %}>Transcript Extractor</a>
   {% if principal.is_admin %}<a href="/studio/gpu-config" {% if page.key == 'gpu' %}class="active" aria-current="page"{% endif %}>GPU Config</a>{% endif %}
 </nav>
-{% if page.key == "gpu" %}{% include "gpu.html" %}{% else %}{% include "studio.html" %}{% endif %}
+{% if page.key == "gpu" %}{% include "gpu.html" %}{% elif page.key == "transcript" %}{% include "transcript.html" %}{% else %}{% include "studio.html" %}{% endif %}
 </main></div>
 <script defer src="{{ url_for('static', path='/app.js') }}?v=20261119-three-tab-1"></script>
 </body></html>

@@ -176,3 +176,19 @@
 #studio [aria-busy=true]::before{content:"";display:inline-block;width:12px;height:12px;box-sizing:border-box;border:2px solid currentColor;border-right-color:transparent;border-radius:50%;margin-right:6px;vertical-align:-2px;animation:studio-spin .7s linear infinite}
 #studio [aria-busy=true]{cursor:progress;pointer-events:none}
 @media(prefers-reduced-motion:reduce){#studio [aria-busy=true]::before{animation-duration:2s}}
+
+
+/* Transcript Extractor — same Studio cards, isolated queue and output controls. */
+#transcript-studio{display:grid;grid-template-columns:minmax(0,1fr);gap:14px;width:100%;max-width:1400px;margin:0 auto;padding:8px 0 36px;min-width:0}
+#transcript-studio>.studio-card{width:100%;max-width:none;min-width:0;margin:0;padding:18px}
+#transcript-studio .transcript-input-grid{grid-template-columns:minmax(0,1fr)}
+#transcript-studio .transcript-input-grid input{display:block;width:100%;box-sizing:border-box;margin-top:5px;padding:10px;border:1px solid #cbd5e1;border-radius:7px;font:inherit}
+#transcript-studio .transcript-job{align-items:center}
+#transcript-studio .transcript-state{display:inline-block;margin-left:12px;border-radius:999px;background:#eef2ff;color:#4338ca;padding:4px 8px;font-size:11px;font-weight:700}
+#transcript-studio .transcript-job progress{display:block;width:min(420px,100%);height:8px;margin-top:9px;accent-color:#4f46e5}
+#transcript-studio #transcript-text{display:block;box-sizing:border-box;width:100%;min-height:280px;margin:8px 0 12px;padding:12px;border:1px solid #cbd5e1;border-radius:8px;background:#fff;color:#172033;font:13px/1.6 ui-monospace,SFMono-Regular,Consolas,monospace;resize:vertical}
+#transcript-studio .studio-queue-job-actions{max-width:100%}
+#studio .gpu-settings-bar{grid-template-columns:repeat(5,minmax(0,1fr))}
+@media(max-width:900px){#studio .gpu-settings-bar{grid-template-columns:repeat(2,minmax(0,1fr))}}
+@media(max-width:760px){#transcript-studio{padding:6px 0 30px}#transcript-studio>.studio-card{padding:14px}}
+@media(max-width:480px){#transcript-studio{padding:4px 0 24px}#transcript-studio .studio-subtabs button{padding:9px 7px;font-size:12px}}
