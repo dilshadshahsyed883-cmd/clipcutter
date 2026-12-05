@@ -362,7 +362,7 @@ def _process_job(store, job):
                 jid, "downloading", 10,
                 "Downloading audio · " + format(size / (1024 * 1024), ".1f") + " MiB received"
             ),
-            audio_only=True,
+            audio_only=True, wait_for_lock=True,
         )
         all_segments, text_parts = [], []
         with tempfile.TemporaryDirectory(prefix="groq-parts-", dir=audio_dir) as temporary:

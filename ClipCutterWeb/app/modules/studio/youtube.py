@@ -77,7 +77,7 @@ def command(url, work, limit, client="default", config=None, include_audio=False
             "--retries","2","--fragment-retries","2","--max-filesize",str(limit),
             "--match-filter","!is_live"]
     if audio_only:
-        return common+["-f","ba/b","-x","--audio-format","mp3","--audio-quality","5",
+        return common+["-f","ba","-x","--audio-format","mp3","--audio-quality","5",
                        "-o",str(work/"source.%(ext)s"),"--",youtube_link(url)]
     video="bv[height<=1080][ext=mp4]"
     fmt=video+"+ba[ext=m4a]/b[height<=1080][ext=mp4][acodec!=none]" if include_audio else video
@@ -111,16 +111,24 @@ def verify(path,include_audio=False,audio_only=False):
     except (ValueError,KeyError,TypeError,OSError,subprocess.SubprocessError):
         raise RuntimeError("YouTube file failed requested audio/video media verification") from None
 
-def download(store,url,target,remaining,progress=None,*,include_audio=False,audio_only=False):
+def download(store,url,target,remaining,progress=None,*,include_audio=False,audio_only=False,wait_for_lock=False):
     if not available():
         raise RuntimeError("YouTube runtime not configured")
     url=youtube_link(url)
     # One transfer per deployment.
     locks=safe_dir(store.root.parent.parent/"youtube-locks")
     with os.fdopen(os.open(locks/"download.lock",os.O_CREAT|os.O_RDWR|os.O_NOFOLLOW,0o600),"a") as lock:
-        try:fcntl.flock(lock,fcntl.LOCK_EX|fcntl.LOCK_NB)
-        except BlockingIOError:
-            raise RuntimeError("Another YouTube download is active; retry intake") from None
+        lock_deadline=time.monotonic()+TIMEOUT
+        while True:
+            try:
+                fcntl.flock(lock,fcntl.LOCK_EX|fcntl.LOCK_NB)
+                break
+            except BlockingIOError:
+                if not wait_for_lock:
+                    raise RuntimeError("Another YouTube download is active; retry intake") from None
+                if time.monotonic()>=lock_deadline:
+                    raise RuntimeError("Timed out waiting for the active YouTube download") from None
+                time.sleep(2)
         limit=min(LIMIT,remaining,shutil.disk_usage(target.parent).free-RESERVE)
         if limit<=0:
             raise RuntimeError("Insufficient VPS storage reserve")

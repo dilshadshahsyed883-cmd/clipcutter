@@ -69,7 +69,10 @@ def test_connection(api_key, model):
             raise HTTPException(422, "Groq rejected the API key")
         if response.status_code != 200:
             raise HTTPException(502, "Groq API connection check failed")
-        payload = response.json()
+        try:
+            payload = response.json()
+        except ValueError:
+            raise HTTPException(502, "Groq returned an invalid models response") from None
         if not isinstance(payload, dict) or not isinstance(payload.get("data"), list):
             raise HTTPException(502, "Groq returned an invalid models response")
         return {"ok": True, "model": model, "message": "Groq API connection successful"}
