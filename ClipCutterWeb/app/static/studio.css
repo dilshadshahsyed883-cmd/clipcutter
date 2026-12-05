@@ -192,3 +192,50 @@
 @media(max-width:900px){#studio .gpu-settings-bar{grid-template-columns:repeat(2,minmax(0,1fr))}}
 @media(max-width:760px){#transcript-studio{padding:6px 0 30px}#transcript-studio>.studio-card{padding:14px}}
 @media(max-width:480px){#transcript-studio{padding:4px 0 24px}#transcript-studio .studio-subtabs button{padding:9px 7px;font-size:12px}}
+
+
+/* Transcript Extractor: one continuous request + queue workspace. */
+#transcript-studio.transcript-single-page{display:grid;gap:16px;width:100%;max-width:1400px;margin:0 auto;padding:8px 0 36px;min-width:0}
+#transcript-studio .studio-card{margin:0;max-width:none;min-width:0;padding:18px}
+#transcript-studio .transcript-request-fields label{display:block;font-size:13px;font-weight:600}
+#transcript-studio .transcript-request-fields input{display:block;box-sizing:border-box;width:100%;height:42px;margin-top:6px;padding:9px 11px;border:1px solid #cbd5e1;border-radius:7px;font:inherit;background:#fff}
+#transcript-studio .transcript-queue-card{min-width:0}
+#transcript-studio .studio-queue-overview{margin-bottom:14px}
+#transcript-studio .studio-queue-pill{display:inline-flex;align-items:center;padding:5px 10px;border-radius:999px;background:#eef2ff;color:#4338ca;font-size:12px;font-weight:700}
+#transcript-studio .studio-queue-metrics{display:flex;flex-wrap:wrap;gap:8px 18px;margin:12px 0;font-size:12px;color:#64748b}
+#transcript-studio .studio-queue-metrics strong{color:#111827}
+#transcript-studio .transcript-queue-columns{display:grid;grid-template-columns:90px minmax(150px,1.1fr) minmax(180px,1fr) minmax(240px,1.5fr);gap:12px;padding:10px 12px;background:#f8fafc;border:1px solid #e2e8f0;border-radius:8px 8px 0 0;color:#64748b;font-size:12px;font-weight:700}
+#transcript-studio .studio-queue-jobs{display:grid;gap:0}
+#transcript-studio .transcript-job-card{min-width:0;border:1px solid #e2e8f0;border-top:0;background:#fff}
+#transcript-studio .transcript-job-card:last-child{border-radius:0 0 8px 8px}
+#transcript-studio .transcript-job-row{display:grid;grid-template-columns:90px minmax(150px,1.1fr) minmax(180px,1fr) minmax(240px,1.5fr);gap:12px;align-items:center;padding:12px}
+#transcript-studio .transcript-job-id{font-size:12px;color:#64748b;overflow-wrap:anywhere}
+#transcript-studio .transcript-job-name{display:flex;align-items:center;gap:8px;flex-wrap:wrap;min-width:0}
+#transcript-studio .transcript-job-name strong{min-width:0;overflow-wrap:anywhere}
+#transcript-studio .transcript-job-name input{box-sizing:border-box;min-width:100px;max-width:220px;width:100%;padding:7px;border:1px solid #cbd5e1;border-radius:6px;font:inherit}
+#transcript-studio .transcript-job-name button,#transcript-studio .transcript-job-actions button{font-size:12px;padding:7px 9px}
+#transcript-studio .transcript-job-progress{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:4px 8px;align-items:center;min-width:0}
+#transcript-studio .transcript-job-progress strong{font-size:12px}
+#transcript-studio .transcript-job-progress progress{grid-column:1/-1;width:100%;height:8px;accent-color:#4f46e5}
+#transcript-studio .transcript-job-progress small{grid-column:1/-1;color:#64748b;font-size:11px;line-height:1.4;overflow-wrap:anywhere}
+#transcript-studio .transcript-progress-value{font-size:11px;color:#64748b;font-variant-numeric:tabular-nums}
+#transcript-studio .transcript-job-actions{display:flex;gap:5px;align-items:center;flex-wrap:wrap;justify-content:flex-start}
+#transcript-studio .transcript-job-detail{padding:12px 14px 16px;border-top:1px solid #e2e8f0;background:#fafbff}
+#transcript-studio .transcript-job-detail textarea{box-sizing:border-box;width:100%;max-width:100%;resize:vertical;padding:10px;border:1px solid #cbd5e1;border-radius:7px;font:inherit;line-height:1.5}
+#transcript-studio .transcript-job-detail[hidden]{display:none}
+#transcript-studio .studio-queue-empty{padding:18px;border:1px solid #e2e8f0;border-top:0;border-radius:0 0 8px 8px}
+#transcript-studio .studio-danger{background:#fff1f2;border:1px solid #fecdd3;color:#be123c}
+#transcript-studio .studio-feedback{padding:0 2px}
+@media(max-width:900px){
+ #transcript-studio .transcript-queue-columns{display:none}
+ #transcript-studio .transcript-job-row{grid-template-columns:70px minmax(0,1fr);gap:8px 12px}
+ #transcript-studio .transcript-job-progress{grid-column:2}
+ #transcript-studio .transcript-job-actions{grid-column:1/-1;padding-top:5px;border-top:1px solid #f1f5f9}
+}
+@media(max-width:520px){
+ #transcript-studio{padding:4px 0 24px}
+ #transcript-studio .studio-card{padding:13px}
+ #transcript-studio .transcript-job-row{grid-template-columns:1fr}
+ #transcript-studio .transcript-job-progress,#transcript-studio .transcript-job-actions{grid-column:1}
+ #transcript-studio .transcript-job-id{font-size:11px}
+}
