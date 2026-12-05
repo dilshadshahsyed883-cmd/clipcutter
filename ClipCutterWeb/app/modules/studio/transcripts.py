@@ -88,12 +88,15 @@ class TranscriptQueue:
             "model": row["model"], "created_at": row["created_at"],
             "updated_at": row["updated_at"],
         }
+        try:
+            segments = json.loads(row["segments"])
+        except (ValueError, TypeError):
+            segments = []
         if detail:
             result["transcript"] = row["transcript"]
-            try:
-                result["segments"] = json.loads(row["segments"])
-            except (ValueError, TypeError):
-                result["segments"] = []
+            result["segments"] = segments
+        else:
+            result["has_timestamps"] = row["state"] == "completed" and bool(segments)
         return result
 
     def create(self, data):

@@ -59,7 +59,9 @@
       if(job.state==="completed"){
         actions.append(button("View Transcript",()=>void showTranscript(job)));
         actions.append(button("TXT",()=>void download(job,"txt").catch(e=>$("transcript-status").textContent=e.message)));
-        actions.append(button("SRT",()=>void download(job,"srt").catch(e=>$("transcript-status").textContent=e.message)));
+        const srt=button("SRT",()=>void download(job,"srt").catch(e=>$("transcript-status").textContent=e.message));
+        srt.disabled=!job.has_timestamps;
+        actions.append(srt);
       }else if(job.state==="failed")actions.append(button("Retry",()=>void jobAction(job,"retry")));
       else if(job.state==="pending")actions.append(button("Cancel",()=>void jobAction(job,"cancel"),"studio-danger"));
       card.append(info,actions);list.append(card);
