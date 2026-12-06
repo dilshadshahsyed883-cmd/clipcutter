@@ -287,7 +287,7 @@
     event.preventDefault();
     if (saving) return;
     const field=$("transcript-source");
-    const lines=field.value.split(/\\r?\\n/).map(value=>value.trim()).filter(Boolean);
+    const lines=field.value.split(/\r?\n/).map(value=>value.trim()).filter(Boolean);
     if (!lines.length) return;
 
     const unique=[],seen=new Set(),duplicates=[];
@@ -323,7 +323,7 @@
       }
 
       const failedSources=new Set(failed.map(item=>item.source));
-      field.value=lines.filter(source=>failedSources.has(source)).join("\\n");
+      field.value=lines.filter(source=>failedSources.has(source)).join("\n");
       const duplicateNote=duplicates.length?" Skipped "+duplicates.length+" duplicate line(s).":"";
       if (failed.length) {
         const first=failed[0].message;
