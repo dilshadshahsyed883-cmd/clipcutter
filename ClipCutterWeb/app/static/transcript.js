@@ -286,20 +286,58 @@
   $("transcript-form").addEventListener("submit",async event=>{
     event.preventDefault();
     if (saving) return;
-    const source=$("transcript-form").elements.source.value.trim();
-    if (!source) return;
+    const field=$("transcript-source");
+    const lines=field.value.split(/\\r?\\n/).map(value=>value.trim()).filter(Boolean);
+    if (!lines.length) return;
+
+    const unique=[],seen=new Set(),duplicates=[];
+    for (const source of lines) {
+      if (seen.has(source)) { duplicates.push(source); continue; }
+      seen.add(source);unique.push(source);
+    }
+    if (unique.length>100) {
+      setStatus("Please add no more than 100 unique URLs at a time.");
+      return;
+    }
+
     saving=true;
     const trigger=$("transcript-submit"),old=trigger.textContent;
-    trigger.disabled=true;trigger.textContent="Adding…";
-    setStatus("Adding transcript to the queue…");
+    trigger.disabled=true;
+    let added=0;
+    const failed=[];
     try {
-      const result=await api("","POST",{source,request_id:crypto.randomUUID().replaceAll("-","")});
-      $("transcript-form").elements.source.value="";
-      setStatus("Added "+jobTitle(result)+". Paste the next YouTube URL when ready.");
+      for (let index=0;index<unique.length;index++) {
+        const source=unique[index];
+        trigger.textContent="Adding "+(index+1)+" of "+unique.length+"…";
+        setStatus("Adding transcript "+(index+1)+" of "+unique.length+" to the queue…");
+        try {
+          await api("","POST",{source,request_id:crypto.randomUUID().replaceAll("-","")});
+          added++;
+        } catch(error) {
+          failed.push({source,message:error.message});
+          if (/queue limit reached/i.test(error.message)) {
+            for (const remaining of unique.slice(index+1)) failed.push({source:remaining,message:"Not added because the queue is full"});
+            break;
+          }
+        }
+      }
+
+      const failedSources=new Set(failed.map(item=>item.source));
+      field.value=lines.filter(source=>failedSources.has(source)).join("\\n");
+      const duplicateNote=duplicates.length?" Skipped "+duplicates.length+" duplicate line(s).":"";
+      if (failed.length) {
+        const first=failed[0].message;
+        setStatus("Added "+added+" of "+unique.length+" URL(s). "+failed.length+" could not be added; those lines remain in the box. "+first+duplicateNote);
+      } else {
+        setStatus("Added "+added+" transcript job(s) to the queue."+duplicateNote);
+      }
       await refresh();
-      $("transcript-source").focus();
-    } catch(error) { setStatus(error.message); }
-    finally { saving=false;trigger.disabled=false;trigger.textContent=old; }
+      if (!failed.length) field.focus();
+    } finally {
+      saving=false;
+      trigger.disabled=false;
+      trigger.textContent=old;
+    }
   });
 
   $("transcript-pause").addEventListener("click",async()=>{
