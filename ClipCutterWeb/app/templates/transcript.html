@@ -4,11 +4,12 @@
     <h2>New Transcript Request</h2>
     <form id="transcript-form">
       <div class="transcript-request-fields">
-        <label for="transcript-source">YouTube video URL</label>
-        <input id="transcript-source" name="source" type="url" required maxlength="2048"
-               placeholder="Paste a public YouTube video URL" autocomplete="off">
+        <label for="transcript-source">YouTube video URLs (one per line)</label>
+        <textarea id="transcript-source" name="source" required maxlength="204800" rows="6"
+                  placeholder="Paste YouTube video URLs, one per line" autocomplete="off"
+                  spellcheck="false"></textarea>
       </div>
-      <p class="studio-note">Audio only · Existing YouTube download engine · Groq speech-to-text · Segment timestamps</p>
+      <p class="studio-note">Add one or multiple public YouTube URLs · One transcript job per link · Audio only · Existing YouTube download engine · Groq speech-to-text · Segment timestamps</p>
       <div class="studio-actions">
         <button type="submit" id="transcript-submit">Add to Queue</button>
       </div>
@@ -26,7 +27,7 @@
         <button type="button" id="transcript-pause" class="studio-secondary" disabled>Pause Queue</button>
         <button type="button" id="transcript-resume" disabled>Resume Queue</button>
       </div>
-      <p class="studio-note">Add the next YouTube URL above at any time. Jobs continue in order; completed transcripts stay here until deleted.</p>
+      <p class="studio-note">Add more YouTube URLs above at any time. Jobs are added individually and processed in order; completed transcripts stay here until deleted.</p>
     </div>
     <div class="transcript-queue-columns" aria-hidden="true">
       <span>ID</span><span>Name</span><span>Progress / Stage</span><span>Controls</span>
@@ -35,4 +36,4 @@
   </section>
   <p id="transcript-status" class="studio-feedback" role="status" aria-live="polite"></p>
 </div>
-<script defer src="/static/transcript.js?v=20261205-single-queue-1"></script>
+<script defer src="/static/transcript.js?v=20261206-bulk-urls-1"></script>
