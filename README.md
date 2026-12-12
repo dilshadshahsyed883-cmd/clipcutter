@@ -1,30 +1,83 @@
 # Clipcutter
 
-Independent Windows desktop video intelligence application based on Clipivo V2.2 and the MIT-licensed upstream Clipivo v0.7.7 source. The active desktop version is **V2.3.2 (unreleased)**, focused on JSON-driven timeline building; standalone source implementation is present; Windows and native CapCut validation are pending. V2.3 and V2.3.1 source snapshots are preserved in `old_releases/`. See `docs/PLAN_2_3_2.md`.
+**Source-first video editing and footage workflows for Windows, with separate web and GPU components.**
 
-## Current development restriction
+This repository brings together the Clipivo desktop source application, the independent ClipCutter Web service, and a separately managed GPU worker. These components have different runtimes and release gates; the presence of one does not mean the others are deployed or verified.
 
-Owner instruction recorded on 26 November 2026:
+## Current desktop status
 
-- Do not trigger any EXE build, including the existing local `BUILD_EXE.bat` script or any manual/automatic CI build.
-- Do not create or add a GitHub Actions EXE/build workflow, or enable automatic executable builds.
-- Keep current work limited to source code, documentation, fixes and source-level testing when requested. Tests must not invoke EXE packaging.
-- Existing build scripts are retained as inactive source; their presence and older build instructions do not authorize execution.
-- This restriction overrides earlier packaging/build plans and remains in force until the owner explicitly changes it.
+The active desktop development line is **Clipivo V2.3.2 (unreleased)**. Its current scope is a standalone, JSON-driven Timeline Builder:
 
-## Source
+1. Import an existing Person Analyzer analysis.json as read-only input.
+2. Select a footage root and build an editable timeline from accepted person segments.
+3. Review footage matches, gaps, trims and speed adjustments.
+4. Save the timeline and prepare an editable native CapCut draft.
 
-- `Clipivo_V2/`: the clean source launcher and `_internal` tree (including documentation, licenses, reports, tests and inactive development scripts).
-- `Clipivo_V2/_internal/studio/`: Qt integration, person analysis, footage index, replacement review/rendering, CapCut adapter and clip picker.
-- `docs/APPROVED_SCOPE.md`: original requested scope plus follow-up requirements.
-- `docs/STATUS.md`: implementation and verification boundaries at this checkpoint.
+The workflow does not silently re-run Person Analyzer or modify the original analysis JSON. Missing or ambiguous footage must remain visible for review rather than being represented as a confirmed match.
 
-Keep the whole `Clipivo_V2` folder together. This repository currently contains runnable-source development work, **not a compiled Windows EXE or a verified final release**. See `Clipivo_V2/_internal/docs/README.md` for setup.
+**Release boundary:** the V2.3.2 source implementation is present, but Windows application acceptance and native CapCut compatibility are still pending. This repository is not a verified compiled Windows release. V2.3 and V2.3.1 source snapshots in old_releases/ are preserved as historical releases.
 
-All further work belongs in this repository. Rajudesktop supplied the CapCut draft-writing logic; Concat supplied the relevant clip-selection logic. Neither application is a runtime dependency. No changes were merged into either source repository.
+See the [V2.3.2 plan](docs/PLAN_2_3_2.md), [source checkpoint](docs/STATUS.md), and [desktop setup notes](Clipivo_V2/_internal/docs/README.md).
 
-## PC testing ZIP
+## Repository components
 
-Source ZIP and extracted app default to the Windows Downloads folder; Python runtime and persistent user data remain under LocalAppData. See [PC testing ZIP method](docs/PC_TEST_ZIP_METHOD.md) for the archive layout, exact directories and setup requirements. This is a documented requirement; executable builds remain prohibited.
+| Path | Responsibility | Status boundary |
+| --- | --- | --- |
+| [Clipivo_V2/](Clipivo_V2/) | Windows desktop source application and its runtime modules | Source-first V2.3.2 development; no EXE release |
+| [ClipCutterWeb/](ClipCutterWeb/) | Independent web app for clip extraction and transcript workflows | Separate service, credentials, storage and deployment checks |
+| [ClipCutterGPU/](ClipCutterGPU/) | GPU worker image, model packaging and worker contracts | Separate candidate-build and GPU qualification process |
+| [docs/](docs/) | Approved scope, status, packaging and development notes | Read before changing delivery or release behaviour |
+| [old_releases/](old_releases/) | Preserved V2.3 and V2.3.1 source snapshots | Historical; do not rewrite as part of V2.3.2 work |
 
-The source folder is location-independent; only the default delivery location is AppData. Runtime, caches, models and persistent data are outside the source tree.
+The desktop source retains the original Clipivo v0.7.7 lineage and relevant independent components. Rajudesktop and Concat contributed selected source logic; they are not runtime dependencies of the active desktop application.
+
+## Run the desktop source on Windows
+
+Requirements: 64-bit Windows, Python 3.11 or newer, the Python launcher, and internet access for first-time dependency setup.
+
+1. Clone the repository or extract the complete source package.
+2. Open Clipivo_V2/ and run START_V2.bat.
+3. On first launch, dependencies are installed in the per-user runtime:
+   %LOCALAPPDATA%\ClipivoV2\runtime\python-v2.3\
+4. Later launches reuse that runtime.
+
+**Important runtime rules**
+
+- Keep Clipivo_V2/ and its _internal/ folder together.
+- Do not create or reuse a source-local .venv or venv.
+- If LOCALAPPDATA is unavailable, the launcher stops rather than creating an environment inside the source folder.
+- Replacing the source folder must not require deleting persistent AppData projects, settings, models or caches.
+- VLC is required for the full upstream playback experience; extraction remains a separate capability.
+
+The exact source ZIP layout and delivery method are documented in [PC testing ZIP method](docs/PC_TEST_ZIP_METHOD.md).
+
+## Separate web application
+
+[ClipCutter Web](ClipCutterWeb/README.md) is an independent service. Its documented Studio scope includes:
+
+- Clip Extractor.
+- Transcript Extractor for a public YouTube video URL, using the configured download/proxy path and Groq speech-to-text.
+- A persistent, owner-scoped job queue and TXT/SRT transcript downloads.
+- Administrator GPU configuration, with Groq transcription credentials stored privately.
+
+The web service has its own dependencies, data, secrets and deployment checks. Desktop source changes do not deploy or validate the web application.
+
+## Separate GPU worker
+
+ClipCutterGPU/ contains the worker image, model preparation and verification scripts, transport contract and tests. GPU image publication is independent of desktop source packaging. A successful source check or image build is not proof of a live GPU deployment or successful media render; use the component's status and release rules.
+
+## Development and release restrictions
+
+- **Desktop EXE builds and EXE build workflows are prohibited** unless the owner explicitly changes this restriction.
+- Keep the Windows delivery source-only. Do not trigger BUILD_EXE.bat, package an executable, or add/enable an EXE CI workflow.
+- Source development, documentation, source-level tests and permitted non-EXE CI can proceed within the repository instructions.
+- GPU candidate builds and publishing follow the separate approved exact-SHA, private-registry, smoke-test and digest-verification policy. Publishing is not deployment.
+- Do not modify archived releases or remove user data to resolve a source issue.
+
+Before making changes, read [AGENTS.md](AGENTS.md) and the relevant component documentation. Report source implementation, Windows acceptance, CapCut acceptance, GPU verification and deployment as separate statuses.
+
+## Licensing and third-party notices
+
+This repository contains upstream and independently developed components. Do not assume one blanket licence applies to every file. Review the applicable notices in Clipivo_V2/_internal/licenses/, the upstream source and each component before copying, modifying or redistributing code or assets.
+
+Never commit credentials, private user media, model files that are not approved for redistribution, or machine-specific private data.
